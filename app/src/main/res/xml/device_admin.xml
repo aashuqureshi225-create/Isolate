@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <!--
+            Used exclusively inside the managed Work Profile by the Profile Owner.
+            Calling wipeData(0) as Profile Owner removes only the Work Profile and
+            never touches personal profile data.
+        -->
+        <wipe-data />
+    </uses-policies>
+</device-admin>

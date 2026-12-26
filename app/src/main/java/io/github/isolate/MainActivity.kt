@@ -1,0 +1,116 @@
+package io.github.isolate
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.isolate.admin.MyDeviceAdminReceiver
+import io.github.isolate.ui.MainViewModel
+import io.github.isolate.ui.screens.IsolateScreen
+import io.github.isolate.ui.theme.IsolateTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
+
+    private val provisioningLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.notifyMessage("Work Space created. Finalizing isolation policies…")
+        } else {
+            viewModel.notifyMessage("Work Space setup cancelled.")
+        }
+        viewModel.refresh()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        super.onCreate(savedInstanceState)
+
+        viewModel.repository.attachActivity(this)
+
+        if (intent?.getBooleanExtra(MyDeviceAdminReceiver.EXTRA_FROM_PROVISIONING, false) == true) {
+            viewModel.notifyMessage("Work Space active with strict isolation enabled.")
+        }
+
+        setContent {
+            IsolateTheme {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                val snackbarHostState = remember { SnackbarHostState() }
+
+                LaunchedEffect(Unit) {
+                    viewModel.messages.collect { message ->
+                        snackbarHostState.showSnackbar(message)
+                    }
+                }
+
+                IsolateScreen(
+                    uiState = uiState,
+                    snackbarHostState = snackbarHostState,
+                    onCreateWorkProfile = ::launchWorkProfileProvisioning,
+                    onRefresh = viewModel::refresh,
+                    onTabSelected = viewModel::selectTab,
+                    onSearchChanged = viewModel::updateSearchQuery,
+                    onFilterSelected = viewModel::selectFilter,
+                    onToggleShowNonLaunchable = viewModel::toggleShowNonLaunchable,
+                    onOpenIsolationSheet = viewModel::setIsolationSheetVisible,
+                    onRequestDeleteDialog = viewModel::setDeleteDialogVisible,
+                    onConfirmDeleteProfile = viewModel::deleteWorkProfile,
+                    onTogglePolicy = viewModel::updatePolicy,
+                    onFreezeAll = viewModel::freezeOrUnfreezeAll,
+                    onCloneOrUnfreeze = viewModel::cloneOrUnfreezeApp,
+                    onToggleAppFrozen = viewModel::toggleAppFrozen,
+                    onLaunchWorkApp = viewModel::launchWorkApp,
+                    onRequestRemoveApp = viewModel::requestRemoveApp,
+                    onConfirmRemoveApp = viewModel::confirmRemovePendingApp,
+                    onOpenOtherProfile = viewModel::openOtherProfile,
+                    onTryResume = viewModel::tryResumePausedProfile
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.repository.attachActivity(this)
+        viewModel.refresh()
+    }
+
+    override fun onDestroy() {
+        viewModel.repository.detachActivity(this)
+        super.onDestroy()
+    }
+
+    private fun launchWorkProfileProvisioning() {
+        val status = viewModel.uiState.value.status
+        if (!status.hasManagedUsersFeature) {
+            viewModel.notifyMessage("This device does not support Android Work Profiles.")
+            return
+        }
+        if (!status.isProvisioningAllowed) {
+            viewModel.notifyMessage(status.detailMessage)
+            return
+        }
+        try {
+            provisioningLauncher.launch(viewModel.buildProvisioningIntent())
+        } catch (e: ActivityNotFoundException) {
+            viewModel.notifyMessage("System managed-profile provisioner is unavailable on this ROM.")
+        } catch (e: SecurityException) {
+            viewModel.notifyMessage("Provisioning blocked by device policy.")
+        }
+    }
+}

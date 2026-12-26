@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        Strictly scoped same-app cross-profile control permission.
+        Only Isolate itself (matching signing certificate) can invoke WorkProfileBridgeActivity.
+    -->
+    <permission
+        android:name="io.github.isolate.permission.WORK_BRIDGE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="io.github.isolate.permission.WORK_BRIDGE" />
+
+    <!--
+        Required on Android 11+ (API 30+) to enumerate installed, system, and hidden/frozen
+        packages for cloning and managing inside the Work Profile.
+        Intentionally NO INTERNET, contacts, storage, camera, microphone, or location permissions.
+    -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <uses-feature
+        android:name="android.software.managed_users"
+        android:required="false" />
+
+    <application
+        android:name=".IsolateApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Isolate">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Isolate">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            Private one-way control bridge (Personal -> Work).
+            Starts DISABLED in the manifest so Personal launches resolve strictly to the
+            Work Profile copy via IntentForwarderActivity (no chooser dialog).
+            Enabled programmatically ONLY inside the Work Profile when isProfileOwnerApp == true.
+            Guarded by a signature-level permission; carries zero user files/data.
+        -->
+        <activity
+            android:name=".ipc.WorkProfileBridgeActivity"
+            android:enabled="false"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:permission="io.github.isolate.permission.WORK_BRIDGE"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Isolate.Transparent">
+            <intent-filter>
+                <action android:name="io.github.isolate.action.WORK_IPC_BRIDGE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".admin.MyDeviceAdminReceiver"
+            android:description="@string/device_admin_description"
+            android:exported="true"
+            android:label="@string/device_admin_label"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+                <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+
+</manifest>

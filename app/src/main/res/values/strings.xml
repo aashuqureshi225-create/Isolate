@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Isolate</string>
+    <string name="work_profile_name">Work Space</string>
+    <string name="device_admin_label">Isolate Profile Owner</string>
+    <string name="device_admin_description">Creates and manages an isolated Android Work Profile completely separated from your personal data, accounts, and contacts. Operates 100% offline.</string>
+</resources>
