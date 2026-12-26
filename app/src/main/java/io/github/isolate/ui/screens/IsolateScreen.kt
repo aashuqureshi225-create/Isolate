@@ -85,6 +85,7 @@ fun IsolateScreen(
     onRequestRemoveApp: (AppEntry?) -> Unit,
     onConfirmRemoveApp: () -> Unit,
     onOpenOtherProfile: () -> Unit,
+    onRepairBridge: () -> Unit,
     onTryResume: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -398,9 +399,11 @@ fun IsolateScreen(
         IsolationSheet(
             policy = uiState.status.isolationPolicy,
             bridgeDiagnostic = uiState.status.bridgeDiagnostic,
+            isWorkOwner = isWorkOwner,
             controlsEnabled = uiState.status.state == ProfileState.ACTIVE && uiState.status.bridgeConnected,
             onTogglePolicy = onTogglePolicy,
             onRequestDeleteProfile = { onRequestDeleteDialog(true) },
+            onRepairBridge = onRepairBridge,
             onCopyDiagnostic = { onNotify("Connection details copied") },
             onDismiss = { onOpenIsolationSheet(false) }
         )

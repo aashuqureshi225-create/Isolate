@@ -32,13 +32,15 @@ Isolate/
         │   │   ├── MainActivity.kt
         │   │   ├── admin/
         │   │   │   ├── MyDeviceAdminReceiver.kt
+        │   │   │   ├── PackageReplacedReceiver.kt
         │   │   │   └── WorkProfilePolicyManager.kt
         │   │   ├── data/
         │   │   │   ├── AppEntry.kt
         │   │   │   ├── AppRepository.kt
         │   │   │   ├── IsolateRules.kt
         │   │   │   ├── IsolationPolicyState.kt
-        │   │   │   └── ProfileStatus.kt
+        │   │   │   ├── ProfileStatus.kt
+        │   │   │   └── WorkProfileFileImporter.kt
         │   │   ├── installer/
         │   │   │   └── ApkSessionInstaller.kt
         │   │   ├── ipc/
@@ -84,17 +86,17 @@ Isolate/
 
 3. **Private One-Way Control Bridge (`WorkProfileBridgeActivity`)**
    - Only the **Work Profile** copy of Isolate holds `isProfileOwnerApp() == true`.
-   - To manage Work apps from the **Personal (Main)** UI without adding any data/file-sharing bridge, the Profile Owner registers **one** private non-data intent filter (`io.github.isolate.action.WORK_IPC_BRIDGE`) with `FLAG_PARENT_CAN_ACCESS_MANAGED` (one-way: Personal → Work).
-   - `WorkProfileBridgeActivity` is **disabled by default in the manifest**, enabled programmatically **only inside the Work Profile** (preventing disambiguation dialogs), and guarded by a **`signature`-level custom permission** (`io.github.isolate.permission.WORK_BRIDGE`).
+   - To manage Work apps from the **Personal (Main)** UI without adding any data/file-sharing bridge, the Profile Owner registers **one** private non-data intent filter (`io.github.isolate.action.WORK_IPC_BRIDGE`) with `FLAG_MANAGED_CAN_ACCESS_PARENT` (one-way: intents sent from Personal are handled inside Work).
+   - `WorkProfileBridgeActivity` is **disabled by default in the manifest**, enabled programmatically **only inside the Work Profile** (preventing disambiguation dialogs), auto-healed on app updates via non-exported `PackageReplacedReceiver`, and guarded by a **`signature`-level custom permission** (`io.github.isolate.permission.WORK_BRIDGE`).
 
-4. **App Cloning, File Copy, Freezing & Teardown (`v2.0.0`)**
+4. **App Cloning, File Copy, Freezing & Teardown (`v2.0.2`)**
    - **Clean 2-tab UI:** **Work Space** (tap to launch, switch to pause/resume, trash to remove) and **Add Apps** (shows user-installed apps like *Mandi ERP* first by default, with a **System** chip and instant search).
    - **User apps (Android 9–17):** Personally-owned Work Profiles are unaffiliated (`isAffiliatedUser() == false`), so `dpm.installExistingPackage()` fails on Android 9–17. Isolate streams base + split APKs straight into `PackageInstaller.Session` with `USER_ACTION_NOT_REQUIRED` (API 31+) and `INSTALL_REASON_USER`.
    - **System apps:** `DevicePolicyManager.enableSystemApp()` (disabled system apps like Play Store and Chrome remain discoverable via `listAvailableSystemApps()`), with APK-stream fallback if needed.
    - **Copy File & Install `.apk`:** Uses Android's Storage Access Framework (`OpenMultipleDocuments` / `OpenDocument`, zero broad storage permissions) to copy user-selected photos/docs into Work Space (`Pictures/Isolate` or `Download/Isolate`) or install standalone `.apk` files.
    - **Pause / Freeze:** `DevicePolicyManager.setApplicationHidden(admin, pkg, true)` hides and stops work apps until resumed. Guards against freezing Isolate itself.
    - **Delete Work Space:** `DevicePolicyManager.wipeData(0)` guarded by an explicit `isProfileOwner` runtime check and a typed **`DELETE`** confirmation dialog — erases **only** the Work Profile.
-   - **Android 17 compatibility:** Uses Binder IPC over `FLAG_PARENT_CAN_ACCESS_MANAGED` (does **not** use cross-profile `127.0.0.1` loopback, which Android 17 blocks by default).
+   - **Android 17 compatibility:** Uses Binder IPC over `FLAG_MANAGED_CAN_ACCESS_PARENT` (does **not** use cross-profile `127.0.0.1` loopback, which Android 17 blocks by default).
 
 ---
 

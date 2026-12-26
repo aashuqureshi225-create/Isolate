@@ -168,30 +168,86 @@ class WorkProfilePolicyManager(private val context: Context) {
      * Enables the private one-way Personal -> Work control bridge strictly inside
      * the Work Profile so Personal launches never show a disambiguation dialog.
      *
+     * Direction note: Android's FLAG_MANAGED_CAN_ACCESS_PARENT allows activities
+     * inside the managed (Work) profile to receive intents sent from the parent
+     * (Personal) profile.
+     *
      * No ACTION_SEND, ACTION_VIEW, or file-sharing intent filters are added.
      */
-    fun ensureInternalBridgeConfigured(force: Boolean = false) {
-        if (!isProfileOwner) return
-        if (!force && bridgeConfiguredInProcess) return
+    fun ensureInternalBridgeConfigured(force: Boolean = false): String {
+        if (!isProfileOwner) {
+            return "owner=false"
+        }
 
         val bridgeComponent = ComponentName(context, WorkProfileBridgeActivity::class.java)
-        packageManager.setComponentEnabledSetting(
-            bridgeComponent,
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            PackageManager.DONT_KILL_APP
-        )
+        val currentState = runCatching {
+            packageManager.getComponentEnabledSetting(bridgeComponent)
+        }.getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+
+        if (!force &&
+            bridgeConfiguredInProcess &&
+            currentState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED &&
+            lastBridgeSetupDiagnostic.isNotBlank()
+        ) {
+            return lastBridgeSetupDiagnostic
+        }
+
+        val enableResult = runCatching {
+            packageManager.setComponentEnabledSetting(
+                bridgeComponent,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }
+        val postState = runCatching {
+            packageManager.getComponentEnabledSetting(bridgeComponent)
+        }.getOrDefault(currentState)
 
         // Reset any filters previously added by this Profile Owner, then add only our single control action.
-        runCatching { dpm.clearCrossProfileIntentFilters(adminComponent) }
+        val clearResult = runCatching { dpm.clearCrossProfileIntentFilters(adminComponent) }
         val controlFilter = IntentFilter(ACTION_WORK_IPC_BRIDGE).apply {
             addCategory(Intent.CATEGORY_DEFAULT)
         }
-        dpm.addCrossProfileIntentFilter(
-            adminComponent,
-            controlFilter,
-            DevicePolicyManager.FLAG_PARENT_CAN_ACCESS_MANAGED
-        )
-        bridgeConfiguredInProcess = true
+        val addFilterResult = runCatching {
+            dpm.addCrossProfileIntentFilter(
+                adminComponent,
+                controlFilter,
+                DevicePolicyManager.FLAG_MANAGED_CAN_ACCESS_PARENT
+            )
+        }
+
+        val compLabel = when (postState) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> "ENABLED"
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED -> "DISABLED"
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER -> "DISABLED_USER"
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED -> "DISABLED_UNTIL_USED"
+            else -> "DEFAULT"
+        }
+        val enableStatus = if (enableResult.isSuccess) {
+            "comp=$compLabel"
+        } else {
+            val err = enableResult.exceptionOrNull()
+            "comp=ERR(${err?.javaClass?.simpleName}: ${err?.message})"
+        }
+        val clearStatus = if (clearResult.isSuccess) {
+            "clear=OK"
+        } else {
+            "clear=ERR(${clearResult.exceptionOrNull()?.javaClass?.simpleName})"
+        }
+        val filterStatus = if (addFilterResult.isSuccess) {
+            "filter=OK(parent->work)"
+        } else {
+            val err = addFilterResult.exceptionOrNull()
+            "filter=ERR(${err?.javaClass?.simpleName}: ${err?.message})"
+        }
+        val userCount = runCatching { userManager.userProfiles.size }.getOrDefault(-1)
+
+        val summary = "owner=true $enableStatus $clearStatus $filterStatus users=$userCount"
+        lastBridgeSetupDiagnostic = summary
+        bridgeConfiguredInProcess = enableResult.isSuccess &&
+            addFilterResult.isSuccess &&
+            postState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        return summary
     }
 
     /**
@@ -625,5 +681,9 @@ class WorkProfilePolicyManager(private val context: Context) {
 
         @Volatile
         private var bridgeConfiguredInProcess = false
+
+        @Volatile
+        var lastBridgeSetupDiagnostic: String = ""
+            private set
     }
 }

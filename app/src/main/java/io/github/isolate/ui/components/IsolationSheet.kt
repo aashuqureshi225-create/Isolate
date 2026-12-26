@@ -53,9 +53,11 @@ import io.github.isolate.ui.theme.TextSecondary
 fun IsolationSheet(
     policy: IsolationPolicyState,
     bridgeDiagnostic: String,
+    isWorkOwner: Boolean,
     controlsEnabled: Boolean,
     onTogglePolicy: (key: String, value: Boolean) -> Unit,
     onRequestDeleteProfile: () -> Unit,
+    onRepairBridge: () -> Unit,
     onCopyDiagnostic: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -162,18 +164,32 @@ fun IsolationSheet(
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary
                         )
-                        OutlinedButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(bridgeDiagnostic))
-                                onCopyDiagnostic()
-                            },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            border = BorderStroke(0.5.dp, GlassBorderStrong),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Text(text = "Copy", style = MaterialTheme.typography.labelMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (isWorkOwner) {
+                                OutlinedButton(
+                                    onClick = onRepairBridge,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    border = BorderStroke(0.5.dp, GlassBorderStrong),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                                    modifier = Modifier.height(30.dp)
+                                ) {
+                                    Text(text = "Repair", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(bridgeDiagnostic))
+                                    onCopyDiagnostic()
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                border = BorderStroke(0.5.dp, GlassBorderStrong),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text(text = "Copy", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(4.dp))

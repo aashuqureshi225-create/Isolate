@@ -110,42 +110,48 @@ class WorkProfileBridgeClient(private val appContext: Context) {
             }
         }
 
-        // Resolve via queryIntentActivities and prefer Android's IntentForwarderActivity explicitly.
-        val candidates = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.packageManager.queryIntentActivities(
-                    bridgeIntent,
-                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                appContext.packageManager.queryIntentActivities(bridgeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-            }
-        }.getOrElse { t ->
-            lastError = "Bridge lookup failed: ${t.javaClass.simpleName}: ${t.message}"
-            Log.w(TAG, lastError.orEmpty())
-            return null
-        }
-
-        if (candidates.isEmpty()) {
-            lastError = "No cross-profile bridge registered. Open Isolate inside your Work tab once."
-            Log.w(TAG, lastError.orEmpty())
-            return null
-        }
+        val queryNotes = mutableListOf<String>()
+        val candidates = findBridgeCandidates(bridgeIntent, queryNotes)
 
         val forwarder = candidates.firstOrNull { it.activityInfo.packageName == "android" }
-            ?: candidates.first()
-        bridgeIntent.component = ComponentName(
-            forwarder.activityInfo.packageName,
-            forwarder.activityInfo.name
-        )
+            ?: candidates.firstOrNull()
 
-        val started = runCatching {
-            launcherContext.startActivity(bridgeIntent)
+        var routeLabel = "implicit"
+        val started: Result<Unit> = if (forwarder != null) {
+            routeLabel = "${forwarder.activityInfo.packageName}/${forwarder.activityInfo.name}"
+            bridgeIntent.component = ComponentName(
+                forwarder.activityInfo.packageName,
+                forwarder.activityInfo.name
+            )
+            val explicitAttempt = runCatching { launcherContext.startActivity(bridgeIntent) }
+            if (explicitAttempt.isSuccess) {
+                explicitAttempt
+            } else {
+                // Retry implicitly in case an OEM forwards differently when component is unset.
+                val explicitErr = explicitAttempt.exceptionOrNull()
+                queryNotes += "explicitErr=${explicitErr?.javaClass?.simpleName}"
+                bridgeIntent.component = null
+                routeLabel = "implicit-after-$routeLabel"
+                runCatching { launcherContext.startActivity(bridgeIntent) }
+            }
+        } else {
+            // Even if queryIntentActivities returns empty (OEM query-filtering quirk on Android 17),
+            // attempt an implicit startActivity once to capture the real framework exception.
+            bridgeIntent.component = null
+            runCatching { launcherContext.startActivity(bridgeIntent) }
         }
+
         if (started.isFailure) {
             val err = started.exceptionOrNull()
-            lastError = "Could not start bridge (${forwarder.activityInfo.name}): ${err?.javaClass?.simpleName}: ${err?.message}"
+            val noteSuffix = if (queryNotes.isNotEmpty()) " [${queryNotes.joinToString(", ")}]" else ""
+            lastError = when (err) {
+                is android.content.ActivityNotFoundException ->
+                    "Work bridge not registered yet (v${io.github.isolate.BuildConfig.VERSION_NAME}, sdk=${Build.VERSION.SDK_INT}). Open Work Isolate once, then tap Retry.$noteSuffix"
+                is SecurityException ->
+                    "Work bridge blocked (${err.message ?: "signature mismatch"}). Update Work Isolate to v${io.github.isolate.BuildConfig.VERSION_NAME}.$noteSuffix"
+                else ->
+                    "Could not start bridge ($routeLabel): ${err?.javaClass?.simpleName}: ${err?.message}$noteSuffix"
+            }
             Log.w(TAG, lastError.orEmpty())
             return null
         }
@@ -154,10 +160,58 @@ class WorkProfileBridgeClient(private val appContext: Context) {
             deferred.await()
         }
         if (result == null && lastError == null) {
-            lastError = "Bridge handshake timed out (${forwarder.activityInfo.packageName}). Open Work tab Isolate once or check background restrictions."
+            lastError = "Bridge handshake timed out ($routeLabel, v${io.github.isolate.BuildConfig.VERSION_NAME}, sdk=${Build.VERSION.SDK_INT}). Open Work Isolate once or check background restrictions."
             Log.w(TAG, lastError.orEmpty())
         }
         return result
+    }
+
+    private fun findBridgeCandidates(
+        bridgeIntent: Intent,
+        notes: MutableList<String>
+    ): List<android.content.pm.ResolveInfo> {
+        val flagOptions = listOf(
+            PackageManager.MATCH_DEFAULT_ONLY to "default",
+            0 to "zero",
+            PackageManager.MATCH_ALL to "all"
+        )
+        for ((flag, name) in flagOptions) {
+            val matches = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appContext.packageManager.queryIntentActivities(
+                        bridgeIntent,
+                        PackageManager.ResolveInfoFlags.of(flag.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    appContext.packageManager.queryIntentActivities(bridgeIntent, flag)
+                }
+            }.getOrElse { t ->
+                notes += "q_$name=${t.javaClass.simpleName}"
+                emptyList()
+            }
+            if (matches.isNotEmpty()) {
+                notes += "q_$name=${matches.size}"
+                return matches
+            }
+        }
+        val resolved = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.packageManager.resolveActivity(
+                    bridgeIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.packageManager.resolveActivity(bridgeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+        }.getOrNull()
+        if (resolved != null) {
+            notes += "resolve=1"
+            return listOf(resolved)
+        }
+        notes += "q=0"
+        return emptyList()
     }
 
     fun clear() {

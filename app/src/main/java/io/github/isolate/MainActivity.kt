@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
                     onRequestRemoveApp = viewModel::requestRemoveApp,
                     onConfirmRemoveApp = viewModel::confirmRemovePendingApp,
                     onOpenOtherProfile = viewModel::openOtherProfile,
+                    onRepairBridge = viewModel::repairWorkBridge,
                     onTryResume = viewModel::tryResumePausedProfile,
                     onNotify = viewModel::notifyMessage
                 )
@@ -159,6 +160,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val RESUME_REFRESH_DEBOUNCE_MS = 2_500L
+        private const val RESUME_REFRESH_DEBOUNCE_MS = 1_000L
     }
 }

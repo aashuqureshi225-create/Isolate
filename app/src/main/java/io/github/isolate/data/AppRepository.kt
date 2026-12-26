@@ -51,10 +51,22 @@ class AppRepository(private val appContext: Context) {
 
     fun buildProvisioningIntent(): Intent = policyManager.buildProvisioningIntent()
 
-    fun ensureOwnerSetup() {
-        if (policyManager.isProfileOwner) {
+    fun ensureOwnerSetup(): String {
+        return if (policyManager.isProfileOwner) {
             policyManager.ensureInternalBridgeConfigured(force = true)
+        } else {
+            "owner=false"
         }
+    }
+
+    fun repairBridge(): Result<String> {
+        if (!policyManager.isProfileOwner) {
+            return Result.failure(IllegalStateException("Open Isolate inside Work Space to repair the bridge."))
+        }
+        val summary = policyManager.ensureInternalBridgeConfigured(force = true)
+        return Result.success(
+            "$summary v=${io.github.isolate.BuildConfig.VERSION_NAME}(${io.github.isolate.BuildConfig.VERSION_CODE}) sdk=${Build.VERSION.SDK_INT}"
+        )
     }
 
     private fun bridgeUnavailableMessage(): String {
@@ -64,7 +76,7 @@ class AppRepository(private val appContext: Context) {
 
     suspend fun loadSnapshot(): DashboardSnapshot = withContext(Dispatchers.IO) {
         if (policyManager.isProfileOwner) {
-            policyManager.ensureInternalBridgeConfigured(force = false)
+            val setupDiag = policyManager.ensureInternalBridgeConfigured(force = false)
             val workApps = policyManager.listLocalApps(includeHiddenAndDisabled = true)
             val availableSystemApps = policyManager.listAvailableSystemApps()
             val frozenCount = workApps.count { it.isFrozen && !it.isSelf }
@@ -74,7 +86,7 @@ class AppRepository(private val appContext: Context) {
                 status = baseStatus.copy(
                     totalWorkApps = launchableWorkCount,
                     frozenWorkApps = frozenCount,
-                    bridgeDiagnostic = "Direct Profile Owner mode",
+                    bridgeDiagnostic = "Direct Profile Owner · $setupDiag · v=${io.github.isolate.BuildConfig.VERSION_NAME}(${io.github.isolate.BuildConfig.VERSION_CODE}) sdk=${Build.VERSION.SDK_INT}",
                     isolationPolicy = policyManager.readIsolationPolicy()
                 ),
                 personalApps = emptyList(),

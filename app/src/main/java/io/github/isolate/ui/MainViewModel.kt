@@ -273,6 +273,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun repairWorkBridge() {
+        repository.repairBridge().fold(
+            onSuccess = { diag ->
+                emitMessage("Bridge refreshed: $diag")
+                refresh()
+            },
+            onFailure = { err ->
+                emitMessage(err.message ?: "Could not repair bridge")
+            }
+        )
+    }
+
     fun tryResumePausedProfile() {
         repository.tryResumeQuietMode().fold(
             onSuccess = {

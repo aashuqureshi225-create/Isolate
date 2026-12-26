@@ -19,6 +19,7 @@ class WorkProfileBridgeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        disableTransition(open = true)
 
         val policyManager = WorkProfilePolicyManager(applicationContext)
         if (intent?.action != WorkProfilePolicyManager.ACTION_WORK_IPC_BRIDGE) {
@@ -41,16 +42,18 @@ class WorkProfileBridgeActivity : Activity() {
         }
 
         finish()
-        disableTransitions()
+        disableTransition(open = false)
     }
 
-    private fun disableTransitions() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
-            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
-        } else {
-            @Suppress("DEPRECATION")
-            overridePendingTransition(0, 0)
+    private fun disableTransition(open: Boolean) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val type = if (open) OVERRIDE_TRANSITION_OPEN else OVERRIDE_TRANSITION_CLOSE
+                overrideActivityTransition(type, 0, 0)
+            } else {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, 0)
+            }
         }
     }
 
