@@ -34,6 +34,14 @@ class MainActivity : ComponentActivity() {
         viewModel.refresh()
     }
 
+    private val apkPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.installApkFromUri(uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -67,6 +75,10 @@ class MainActivity : ComponentActivity() {
                     onSearchChanged = viewModel::updateSearchQuery,
                     onFilterSelected = viewModel::selectFilter,
                     onToggleShowNonLaunchable = viewModel::toggleShowNonLaunchable,
+                    onOpenAddAppsSheet = viewModel::setAddAppsSheetVisible,
+                    onTogglePackageSelection = viewModel::togglePackageSelection,
+                    onCloneSelectedApps = viewModel::cloneSelectedApps,
+                    onPickApkFile = ::launchApkPicker,
                     onOpenIsolationSheet = viewModel::setIsolationSheetVisible,
                     onRequestDeleteDialog = viewModel::setDeleteDialogVisible,
                     onConfirmDeleteProfile = viewModel::deleteWorkProfile,
@@ -111,6 +123,14 @@ class MainActivity : ComponentActivity() {
             viewModel.notifyMessage("System managed-profile provisioner is unavailable on this ROM.")
         } catch (e: SecurityException) {
             viewModel.notifyMessage("Provisioning blocked by device policy.")
+        }
+    }
+
+    private fun launchApkPicker() {
+        try {
+            apkPickerLauncher.launch(arrayOf("application/vnd.android.package-archive"))
+        } catch (e: ActivityNotFoundException) {
+            viewModel.notifyMessage("No file picker available to select an APK file.")
         }
     }
 }

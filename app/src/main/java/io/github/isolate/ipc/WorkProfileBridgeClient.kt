@@ -3,10 +3,13 @@ package io.github.isolate.ipc
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import io.github.isolate.admin.WorkProfilePolicyManager
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -16,7 +19,7 @@ import java.lang.ref.WeakReference
  * Connects the Personal (Main) instance of Isolate to the Work Profile's
  * Profile Owner stub over the private one-way ACTION_WORK_IPC_BRIDGE filter.
  *
- * Automatically handles Binder death and reconnects when the user is active.
+ * Automatically handles Binder death and retries once while the Work Profile warms up.
  */
 class WorkProfileBridgeClient(private val appContext: Context) {
 
@@ -53,7 +56,23 @@ class WorkProfileBridgeClient(private val appContext: Context) {
         }
         controller = null
 
-        val launcherContext: Context = activityRef?.get()?.takeIf { !it.isFinishing } ?: appContext
+        val activity = activityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+        val launcherContext: Context = activity ?: appContext
+
+        repeat(2) { attempt ->
+            val connected = attemptConnect(launcherContext)
+            if (connected != null && connected.asBinder().isBinderAlive) {
+                controller = connected
+                return@withLock connected
+            }
+            if (attempt == 0) {
+                delay(RETRY_DELAY_MS)
+            }
+        }
+        null
+    }
+
+    private suspend fun attemptConnect(launcherContext: Context): IWorkProfileController? {
         val deferred = CompletableDeferred<IWorkProfileController?>()
 
         val receiver = object : IWorkProfileResultCallback.Stub() {
@@ -82,24 +101,30 @@ class WorkProfileBridgeClient(private val appContext: Context) {
 
         // Verify Android resolves the IntentForwarderActivity cross-profile target before launching.
         val resolved = runCatching {
-            appContext.packageManager.resolveActivity(bridgeIntent, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.packageManager.resolveActivity(
+                    bridgeIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.packageManager.resolveActivity(bridgeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
         }.getOrNull()
         if (resolved == null) {
-            return@withLock null
+            return null
         }
 
         val started = runCatching {
             launcherContext.startActivity(bridgeIntent)
         }.isSuccess
         if (!started) {
-            return@withLock null
+            return null
         }
 
-        val connected = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+        return withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
             deferred.await()
         }
-        controller = connected
-        connected
     }
 
     fun clear() {
@@ -110,5 +135,6 @@ class WorkProfileBridgeClient(private val appContext: Context) {
 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 4_000L
+        private const val RETRY_DELAY_MS = 350L
     }
 }

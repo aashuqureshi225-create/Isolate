@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.CrossProfileApps
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.UserManager
@@ -19,7 +20,14 @@ import java.io.File
 data class DashboardSnapshot(
     val status: ProfileStatusInfo,
     val personalApps: List<AppEntry>,
-    val workApps: List<AppEntry>
+    val workApps: List<AppEntry>,
+    val availableSystemApps: List<AppEntry>
+)
+
+data class BatchCloneSummary(
+    val succeeded: Int,
+    val failed: Int,
+    val firstError: String? = null
 )
 
 /**
@@ -52,6 +60,7 @@ class AppRepository(private val appContext: Context) {
         if (policyManager.isProfileOwner) {
             policyManager.ensureInternalBridgeConfigured()
             val workApps = policyManager.listLocalApps(includeHiddenAndDisabled = true)
+            val availableSystemApps = policyManager.listAvailableSystemApps()
             val frozenCount = workApps.count { it.isFrozen && !it.isSelf }
             val launchableWorkCount = workApps.count { (it.isLaunchable || it.isFrozen) && !it.isSelf }
             val baseStatus = policyManager.inspectStatus(bridgeConnected = true)
@@ -62,7 +71,8 @@ class AppRepository(private val appContext: Context) {
                     isolationPolicy = policyManager.readIsolationPolicy()
                 ),
                 personalApps = emptyList(),
-                workApps = workApps
+                workApps = workApps,
+                availableSystemApps = availableSystemApps
             )
         }
 
@@ -70,6 +80,7 @@ class AppRepository(private val appContext: Context) {
         var baseStatus = policyManager.inspectStatus(bridgeConnected = false)
         val rawPersonalApps = policyManager.listLocalApps(includeHiddenAndDisabled = false)
         var workApps: List<AppEntry> = emptyList()
+        var availableSystemApps: List<AppEntry> = emptyList()
         var policyState = IsolationPolicyState()
         var bridgeUp = false
 
@@ -78,6 +89,7 @@ class AppRepository(private val appContext: Context) {
             if (remote != null && runCatching { remote.isProfileOwner }.getOrDefault(false)) {
                 bridgeUp = true
                 workApps = runCatching { remote.listWorkApps() }.getOrDefault(emptyList())
+                availableSystemApps = runCatching { remote.listAvailableSystemApps() }.getOrDefault(emptyList())
                 policyState = runCatching {
                     IsolationPolicyState.fromBundle(remote.getIsolationPolicy())
                 }.getOrDefault(IsolationPolicyState())
@@ -114,7 +126,8 @@ class AppRepository(private val appContext: Context) {
         DashboardSnapshot(
             status = baseStatus,
             personalApps = enrichedPersonal,
-            workApps = workApps
+            workApps = workApps,
+            availableSystemApps = availableSystemApps
         )
     }
 
@@ -161,6 +174,57 @@ class AppRepository(private val appContext: Context) {
         }
 
         Result.failure(IllegalStateException(error))
+    }
+
+    suspend fun cloneMultipleApps(apps: List<AppEntry>): BatchCloneSummary = withContext(Dispatchers.IO) {
+        var succeeded = 0
+        var failed = 0
+        var firstError: String? = null
+        apps.forEach { app ->
+            val res = cloneAppToWork(app)
+            if (res.isSuccess) {
+                succeeded++
+            } else {
+                failed++
+                if (firstError == null) {
+                    firstError = res.exceptionOrNull()?.message
+                }
+            }
+        }
+        BatchCloneSummary(succeeded = succeeded, failed = failed, firstError = firstError)
+    }
+
+    suspend fun installApkUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        val pfd = runCatching {
+            appContext.contentResolver.openFileDescriptor(uri, "r")
+        }.getOrNull() ?: return@withContext Result.failure(
+            IllegalStateException("Could not open selected APK file.")
+        )
+
+        if (policyManager.isProfileOwner) {
+            return@withContext policyManager.installApkFromDescriptor(pfd)
+        }
+
+        val remote = bridgeClient.getOrConnect()
+            ?: run {
+                runCatching { pfd.close() }
+                return@withContext Result.failure(
+                    IllegalStateException("Work Space bridge unavailable. Open Isolate in Work Space once.")
+                )
+            }
+
+        val error = runCatching {
+            remote.installApkStream(pfd)
+        }.getOrElse { t ->
+            runCatching { pfd.close() }
+            return@withContext Result.failure(t)
+        }
+        runCatching { pfd.close() }
+        if (error.isEmpty()) {
+            Result.success("Installed APK into Work Space")
+        } else {
+            Result.failure(IllegalStateException(error))
+        }
     }
 
     private fun openApkDescriptors(packageName: String): List<ParcelFileDescriptor> {

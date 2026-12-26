@@ -24,11 +24,12 @@ import java.util.UUID
 class ApkSessionInstaller(private val context: Context) {
 
     suspend fun installFromFileDescriptors(
-        packageName: String,
+        packageName: String?,
         apkDescriptors: List<ParcelFileDescriptor>
     ): Result<Unit> {
+        val displayName = packageName?.takeIf { it.isNotBlank() } ?: "APK"
         if (apkDescriptors.isEmpty()) {
-            return Result.failure(IllegalArgumentException("No APK streams supplied for $packageName"))
+            return Result.failure(IllegalArgumentException("No APK streams supplied for $displayName"))
         }
 
         val packageInstaller = context.packageManager.packageInstaller
@@ -58,14 +59,14 @@ class ApkSessionInstaller(private val context: Context) {
                         }
                         deferred.complete(
                             Result.failure(
-                                IllegalStateException("System confirmation required to install $packageName")
+                                IllegalStateException("System confirmation required to install $displayName")
                             )
                         )
                     }
                     else -> deferred.complete(
                         Result.failure(
                             IllegalStateException(
-                                message ?: "Install failed (status $status) for $packageName"
+                                message ?: "Install failed (status $status) for $displayName"
                             )
                         )
                     )
@@ -85,7 +86,9 @@ class ApkSessionInstaller(private val context: Context) {
             val params = PackageInstaller.SessionParams(
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL
             ).apply {
-                setAppPackageName(packageName)
+                if (!packageName.isNullOrBlank()) {
+                    setAppPackageName(packageName)
+                }
             }
             sessionId = packageInstaller.createSession(params)
             val session = packageInstaller.openSession(sessionId)

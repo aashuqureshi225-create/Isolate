@@ -311,15 +311,16 @@ class WorkProfilePolicyManager(private val context: Context) {
         val launchablePackages = queryLaunchablePackages()
 
         return installed.mapNotNull { info ->
-            // In Personal mode skip non-installed phantom entries; in Work mode keep frozen apps.
             val isHidden = if (isProfileOwner) {
                 runCatching { dpm.isApplicationHidden(adminComponent, info.packageName) }
                     .getOrDefault(false)
             } else {
                 false
             }
-            val isInstalledFlag = (info.flags and ApplicationInfo.FLAG_INSTALLED) != 0
-            if (!isInstalledFlag && !isHidden) return@mapNotNull null
+            if (includeHiddenAndDisabled) {
+                val isInstalledFlag = (info.flags and ApplicationInfo.FLAG_INSTALLED) != 0
+                if (!isInstalledFlag && !isHidden) return@mapNotNull null
+            }
 
             val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             val isSelf = info.packageName == context.packageName
@@ -339,19 +340,82 @@ class WorkProfilePolicyManager(private val context: Context) {
         }.distinctBy { it.packageName }
     }
 
-    private fun queryLaunchablePackages(): Set<String> {
+    /**
+     * Lists preinstalled system apps that exist on the OS partition but are NOT yet
+     * enabled inside the Work Profile (e.g. after provisioning with
+     * EXTRA_PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED = false).
+     */
+    fun listAvailableSystemApps(): List<AppEntry> {
+        if (!isProfileOwner) return emptyList()
+        val flagMask = PackageManager.MATCH_UNINSTALLED_PACKAGES or
+            PackageManager.MATCH_DISABLED_COMPONENTS
+        val allPackages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getInstalledApplications(
+                PackageManager.ApplicationInfoFlags.of(flagMask.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getInstalledApplications(flagMask)
+        }
+
+        val allLaunchablePackages = queryLaunchablePackages(includeUninstalled = true)
+
+        return allPackages.mapNotNull { info ->
+            val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val isInstalledFlag = (info.flags and ApplicationInfo.FLAG_INSTALLED) != 0
+            if (!isSystem || isInstalledFlag) return@mapNotNull null
+            val isHidden = runCatching {
+                dpm.isApplicationHidden(adminComponent, info.packageName)
+            }.getOrDefault(false)
+            if (isHidden) return@mapNotNull null
+
+            val label = runCatching { info.loadLabel(packageManager).toString() }
+                .getOrDefault(info.packageName)
+                .ifBlank { info.packageName }
+
+            AppEntry(
+                packageName = info.packageName,
+                label = label,
+                isSystemApp = true,
+                isInstalledInWork = false,
+                isFrozen = false,
+                isLaunchable = info.packageName in allLaunchablePackages,
+                isSelf = info.packageName == context.packageName
+            )
+        }.distinctBy { it.packageName }
+            .sortedWith(compareByDescending<AppEntry> { it.isLaunchable }.thenBy { it.label.lowercase() }.thenBy { it.packageName })
+    }
+
+    /**
+     * Installs an arbitrary standalone APK file stream into the Work Profile using PackageInstaller.
+     * PackageInstaller reads the package name straight from the APK manifest.
+     */
+    suspend fun installApkFromDescriptor(apkDescriptor: ParcelFileDescriptor): Result<String> {
+        if (!isProfileOwner) {
+            runCatching { apkDescriptor.close() }
+            return Result.failure(SecurityException("Only the Work Profile owner can install APKs"))
+        }
+        return apkInstaller.installFromFileDescriptors(
+            packageName = null,
+            apkDescriptors = listOf(apkDescriptor)
+        ).map { "Installed APK into Work Space" }
+    }
+
+    private fun queryLaunchablePackages(includeUninstalled: Boolean = false): Set<String> {
+        val flagMask = if (includeUninstalled) {
+            PackageManager.MATCH_DISABLED_COMPONENTS or PackageManager.MATCH_UNINSTALLED_PACKAGES
+        } else {
+            PackageManager.MATCH_DISABLED_COMPONENTS
+        }
         val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val matches = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             packageManager.queryIntentActivities(
                 mainIntent,
-                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS.toLong())
+                PackageManager.ResolveInfoFlags.of(flagMask.toLong())
             )
         } else {
             @Suppress("DEPRECATION")
-            packageManager.queryIntentActivities(
-                mainIntent,
-                PackageManager.MATCH_DISABLED_COMPONENTS
-            )
+            packageManager.queryIntentActivities(mainIntent, flagMask)
         }
         return matches.mapNotNull { it.activityInfo?.packageName }.toSet()
     }

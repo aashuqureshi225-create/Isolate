@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +47,7 @@ import io.github.isolate.data.AppFilter
 import io.github.isolate.data.ProfileState
 import io.github.isolate.data.ProfileTab
 import io.github.isolate.ui.MainUiState
+import io.github.isolate.ui.components.AddAppsSheet
 import io.github.isolate.ui.components.AmbientBlackBackdrop
 import io.github.isolate.ui.components.DeleteProfileDialog
 import io.github.isolate.ui.components.GlassCard
@@ -74,6 +76,10 @@ fun IsolateScreen(
     onSearchChanged: (String) -> Unit,
     onFilterSelected: (AppFilter) -> Unit,
     onToggleShowNonLaunchable: () -> Unit,
+    onOpenAddAppsSheet: (Boolean) -> Unit,
+    onTogglePackageSelection: (String) -> Unit,
+    onCloneSelectedApps: (List<AppEntry>) -> Unit,
+    onPickApkFile: () -> Unit,
     onOpenIsolationSheet: (Boolean) -> Unit,
     onRequestDeleteDialog: (Boolean) -> Unit,
     onConfirmDeleteProfile: () -> Unit,
@@ -91,6 +97,31 @@ fun IsolateScreen(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
+            floatingActionButton = {
+                if (uiState.status.state == ProfileState.ACTIVE) {
+                    ExtendedFloatingActionButton(
+                        onClick = { onOpenAddAppsSheet(true) },
+                        shape = CircleShape,
+                        containerColor = TextPrimary,
+                        contentColor = PureBlack,
+                        modifier = Modifier.navigationBarsPadding(),
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_plus),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "Add Apps",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PureBlack
+                            )
+                        }
+                    )
+                }
+            },
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
@@ -121,7 +152,7 @@ fun IsolateScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = 12.dp,
-                    bottom = innerPadding.calculateBottomPadding() + 28.dp
+                    bottom = innerPadding.calculateBottomPadding() + 92.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -227,7 +258,7 @@ fun IsolateScreen(
                             EmptyStateCard(
                                 iconRes = R.drawable.ic_lock,
                                 title = "Personal Profile Is Isolated",
-                                message = "By design, the Work Profile cannot read your personal apps, files, contacts, or Google account. Open Isolate on your Personal tab to clone apps into Work Space.",
+                                message = "By design, the Work Profile cannot read your personal apps, files, contacts, or Google account. Open Isolate on your Personal tab to clone installed user apps, or tap \"+ Add Apps\" below to enable system apps or install an .apk file.",
                                 actionLabel = "Open Personal Isolate",
                                 onAction = onOpenOtherProfile
                             )
@@ -264,16 +295,25 @@ fun IsolateScreen(
 
                     currentList.isEmpty() -> {
                         item(key = "empty") {
+                            val canAdd = uiState.status.state == ProfileState.ACTIVE
                             EmptyStateCard(
-                                iconRes = R.drawable.ic_search,
-                                title = "No Matching Apps",
+                                iconRes = if (uiState.selectedTab == ProfileTab.WORK && canAdd) {
+                                    R.drawable.ic_plus
+                                } else {
+                                    R.drawable.ic_search
+                                },
+                                title = if (uiState.searchQuery.isNotBlank()) {
+                                    "No Matching Apps"
+                                } else {
+                                    "No Apps Added Yet"
+                                },
                                 message = if (uiState.searchQuery.isNotBlank()) {
                                     "No apps match \"${uiState.searchQuery}\". Try toggling Background to include system services."
                                 } else {
-                                    "Clone Play Store, a browser, or company apps from Personal (Main) into Work Space."
+                                    "Add installed apps (Play Store, browser, WhatsApp, company apps) or install a standalone .apk file inside Work Space."
                                 },
-                                actionLabel = null,
-                                onAction = {}
+                                actionLabel = if (canAdd && uiState.searchQuery.isBlank()) "Add Apps" else null,
+                                onAction = { onOpenAddAppsSheet(true) }
                             )
                         }
                     }
@@ -285,8 +325,7 @@ fun IsolateScreen(
                         ) { app ->
                             PersonalAppRow(
                                 app = app,
-                                canClone = uiState.status.state == ProfileState.ACTIVE &&
-                                    uiState.status.bridgeConnected,
+                                canClone = uiState.status.state == ProfileState.ACTIVE,
                                 isBusy = uiState.busyPackage == app.packageName,
                                 onCloneOrUnfreeze = { onCloneOrUnfreeze(app) },
                                 onOpenInWork = { onLaunchWorkApp(app) }
@@ -312,6 +351,24 @@ fun IsolateScreen(
                 }
             }
         }
+    }
+
+    if (uiState.showAddAppsSheet) {
+        AddAppsSheet(
+            isRunningInWorkProfile = uiState.status.isRunningInWorkProfile,
+            personalApps = uiState.personalApps,
+            availableSystemApps = uiState.availableSystemApps,
+            selectedPackages = uiState.selectedPackagesToClone,
+            isBusy = uiState.isBulkBusy,
+            onToggleSelect = onTogglePackageSelection,
+            onCloneSelected = onCloneSelectedApps,
+            onPickApkFile = onPickApkFile,
+            onOpenPersonalIsolate = {
+                onOpenAddAppsSheet(false)
+                onOpenOtherProfile()
+            },
+            onDismiss = { onOpenAddAppsSheet(false) }
+        )
     }
 
     if (uiState.showIsolationSheet) {

@@ -2,6 +2,7 @@ package io.github.isolate.ui
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.isolate.IsolateApp
@@ -29,9 +30,12 @@ data class MainUiState(
     val showNonLaunchable: Boolean = false,
     val personalApps: List<AppEntry> = emptyList(),
     val workApps: List<AppEntry> = emptyList(),
+    val availableSystemApps: List<AppEntry> = emptyList(),
     val isLoading: Boolean = true,
     val busyPackage: String? = null,
     val isBulkBusy: Boolean = false,
+    val showAddAppsSheet: Boolean = false,
+    val selectedPackagesToClone: Set<String> = emptySet(),
     val showIsolationSheet: Boolean = false,
     val showDeleteDialog: Boolean = false,
     val pendingRemoveApp: AppEntry? = null
@@ -71,10 +75,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var didSetInitialTab = false
 
-    init {
-        refresh()
-    }
-
     fun buildProvisioningIntent(): Intent = repository.buildProvisioningIntent()
 
     fun refresh() {
@@ -92,6 +92,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     status = snapshot.status,
                     personalApps = snapshot.personalApps,
                     workApps = snapshot.workApps,
+                    availableSystemApps = snapshot.availableSystemApps,
                     selectedTab = tab,
                     isLoading = false
                 )
@@ -120,6 +121,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleShowNonLaunchable() {
         _uiState.update { it.copy(showNonLaunchable = !it.showNonLaunchable) }
+    }
+
+    fun setAddAppsSheetVisible(visible: Boolean) {
+        _uiState.update {
+            it.copy(
+                showAddAppsSheet = visible,
+                selectedPackagesToClone = if (visible) it.selectedPackagesToClone else emptySet()
+            )
+        }
+    }
+
+    fun togglePackageSelection(packageName: String) {
+        _uiState.update { current ->
+            val next = if (packageName in current.selectedPackagesToClone) {
+                current.selectedPackagesToClone - packageName
+            } else {
+                current.selectedPackagesToClone + packageName
+            }
+            current.copy(selectedPackagesToClone = next)
+        }
+    }
+
+    fun cloneSelectedApps(apps: List<AppEntry>) {
+        if (apps.isEmpty()) return
+        val state = _uiState.value.status.state
+        if (state != ProfileState.ACTIVE) {
+            emitMessage(
+                if (state == ProfileState.PAUSED) "Unpause Work Space first."
+                else "Create a Work Space before adding apps."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBulkBusy = true) }
+            val summary = repository.cloneMultipleApps(apps)
+            val msg = when {
+                summary.failed == 0 -> "Added ${summary.succeeded} app(s) to Work Space"
+                summary.succeeded == 0 -> summary.firstError ?: "Could not add selected apps"
+                else -> "Added ${summary.succeeded} app(s), ${summary.failed} failed: ${summary.firstError.orEmpty()}"
+            }
+            emitMessage(msg)
+            _uiState.update {
+                it.copy(
+                    isBulkBusy = false,
+                    showAddAppsSheet = false,
+                    selectedPackagesToClone = emptySet()
+                )
+            }
+            refresh()
+        }
+    }
+
+    fun installApkFromUri(uri: Uri) {
+        val state = _uiState.value.status.state
+        if (state != ProfileState.ACTIVE) {
+            emitMessage("Create and unpause Work Space before installing an APK.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBulkBusy = true, showAddAppsSheet = false) }
+            emitMessage("Installing APK into Work Space…")
+            repository.installApkUri(uri).fold(
+                onSuccess = { msg -> emitMessage(msg) },
+                onFailure = { err -> emitMessage(err.message ?: "APK installation failed") }
+            )
+            _uiState.update { it.copy(isBulkBusy = false) }
+            refresh()
+        }
     }
 
     fun setIsolationSheetVisible(visible: Boolean) {

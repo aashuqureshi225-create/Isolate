@@ -24,6 +24,11 @@ class WorkProfileControllerImpl(
         return policyManager.listLocalApps(includeHiddenAndDisabled = true)
     }
 
+    override fun listAvailableSystemApps(): List<AppEntry> {
+        if (!policyManager.isProfileOwner) return emptyList()
+        return policyManager.listAvailableSystemApps()
+    }
+
     override fun getIsolationPolicy(): Bundle {
         return policyManager.readIsolationPolicy().toBundle()
     }
@@ -56,6 +61,14 @@ class WorkProfileControllerImpl(
         val descriptors = apkDescriptors?.toList().orEmpty()
         val result = runBlocking {
             policyManager.cloneOrEnableApp(pkg, isSystemHint = false, apkDescriptors = descriptors)
+        }
+        return result.exceptionOrNull()?.message.orEmpty()
+    }
+
+    override fun installApkStream(apkDescriptor: ParcelFileDescriptor?): String {
+        val fd = apkDescriptor ?: return "No APK file supplied"
+        val result = runBlocking {
+            policyManager.installApkFromDescriptor(fd)
         }
         return result.exceptionOrNull()?.message.orEmpty()
     }

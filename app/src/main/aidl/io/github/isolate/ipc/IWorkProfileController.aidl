@@ -12,10 +12,12 @@ import io.github.isolate.data.AppEntry;
 interface IWorkProfileController {
     boolean isProfileOwner();
     List<AppEntry> listWorkApps();
+    List<AppEntry> listAvailableSystemApps();
     Bundle getIsolationPolicy();
     String updateIsolationPolicy(String policyKey, boolean value);
     String cloneOrEnableApp(String packageName, boolean isSystemHint);
     String installFromDescriptors(String packageName, in ParcelFileDescriptor[] apkDescriptors);
+    String installApkStream(in ParcelFileDescriptor apkDescriptor);
     String setAppFrozen(String packageName, boolean frozen);
     String removeWorkApp(String packageName, boolean isSystemApp);
     String launchWorkApp(String packageName);

@@ -87,8 +87,9 @@ Isolate/
    - To manage Work apps from the **Personal (Main)** UI without adding any data/file-sharing bridge, the Profile Owner registers **one** private non-data intent filter (`io.github.isolate.action.WORK_IPC_BRIDGE`) with `FLAG_PARENT_CAN_ACCESS_MANAGED` (one-way: Personal → Work).
    - `WorkProfileBridgeActivity` is **disabled by default in the manifest**, enabled programmatically **only inside the Work Profile** (preventing disambiguation dialogs), and guarded by a **`signature`-level custom permission** (`io.github.isolate.permission.WORK_BRIDGE`).
 
-4. **App Cloning, Freezing & Teardown**
-   - **System apps:** `DevicePolicyManager.enableSystemApp()` (with fallback if unavailable).
+4. **App Cloning, APK Install, Freezing & Teardown**
+   - **Add Apps sheet & FAB (`+ Add Apps`):** Available on both tabs whenever Work Space is active — supports multi-select batch cloning of installed Personal apps, enabling disabled system apps (`Play Store`, browser, etc.), and picking standalone `.apk` files via Android's Storage Access Framework (`OpenDocument`, zero storage permission required).
+   - **System apps:** `DevicePolicyManager.enableSystemApp()` (disabled system apps are listed separately via `listAvailableSystemApps()` so they remain discoverable even when `EXTRA_PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED = false`).
    - **User apps (API 28+):** `DevicePolicyManager.installExistingPackage()` — instant, zero-copy, split-APK safe, copies **no** personal app data.
    - **Fallback (API 26–27 or OEM quirks):** Streams base + split APK descriptors over Binder into `PackageInstaller.Session` inside the Work Profile (`ApkSessionInstaller`).
    - **Pause / Freeze:** `DevicePolicyManager.setApplicationHidden(admin, pkg, true)` hides and stops work apps until resumed. Guards against freezing Isolate itself.
