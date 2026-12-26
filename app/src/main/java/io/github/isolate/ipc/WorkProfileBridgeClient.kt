@@ -1,12 +1,14 @@
 package io.github.isolate.ipc
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.util.Log
 import io.github.isolate.admin.WorkProfilePolicyManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -19,7 +21,9 @@ import java.lang.ref.WeakReference
  * Connects the Personal (Main) instance of Isolate to the Work Profile's
  * Profile Owner stub over the private one-way ACTION_WORK_IPC_BRIDGE filter.
  *
- * Automatically handles Binder death and retries once while the Work Profile warms up.
+ * Automatically handles Binder death, retries once during cold start,
+ * explicitly targets Android's IntentForwarderActivity, and exposes [lastError]
+ * for transparent troubleshooting on OEM ROMs.
  */
 class WorkProfileBridgeClient(private val appContext: Context) {
 
@@ -30,6 +34,10 @@ class WorkProfileBridgeClient(private val appContext: Context) {
 
     @Volatile
     private var controller: IWorkProfileController? = null
+
+    @Volatile
+    var lastError: String? = null
+        private set
 
     private val deathRecipient = IBinder.DeathRecipient {
         controller = null
@@ -52,6 +60,7 @@ class WorkProfileBridgeClient(private val appContext: Context) {
     suspend fun getOrConnect(): IWorkProfileController? = mutex.withLock {
         val current = controller
         if (current != null && current.asBinder().isBinderAlive) {
+            lastError = null
             return@withLock current
         }
         controller = null
@@ -63,6 +72,7 @@ class WorkProfileBridgeClient(private val appContext: Context) {
             val connected = attemptConnect(launcherContext)
             if (connected != null && connected.asBinder().isBinderAlive) {
                 controller = connected
+                lastError = null
                 return@withLock connected
             }
             if (attempt == 0) {
@@ -78,6 +88,7 @@ class WorkProfileBridgeClient(private val appContext: Context) {
         val receiver = object : IWorkProfileResultCallback.Stub() {
             override fun onControllerReady(binder: IBinder?) {
                 if (binder == null) {
+                    lastError = "Work Profile returned a null Binder"
                     deferred.complete(null)
                     return
                 }
@@ -99,41 +110,65 @@ class WorkProfileBridgeClient(private val appContext: Context) {
             }
         }
 
-        // Verify Android resolves the IntentForwarderActivity cross-profile target before launching.
-        val resolved = runCatching {
+        // Resolve via queryIntentActivities and prefer Android's IntentForwarderActivity explicitly.
+        val candidates = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.packageManager.resolveActivity(
+                appContext.packageManager.queryIntentActivities(
                     bridgeIntent,
                     PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
                 )
             } else {
                 @Suppress("DEPRECATION")
-                appContext.packageManager.resolveActivity(bridgeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                appContext.packageManager.queryIntentActivities(bridgeIntent, PackageManager.MATCH_DEFAULT_ONLY)
             }
-        }.getOrNull()
-        if (resolved == null) {
+        }.getOrElse { t ->
+            lastError = "Bridge lookup failed: ${t.javaClass.simpleName}: ${t.message}"
+            Log.w(TAG, lastError.orEmpty())
             return null
         }
+
+        if (candidates.isEmpty()) {
+            lastError = "No cross-profile bridge registered. Open Isolate inside your Work tab once."
+            Log.w(TAG, lastError.orEmpty())
+            return null
+        }
+
+        val forwarder = candidates.firstOrNull { it.activityInfo.packageName == "android" }
+            ?: candidates.first()
+        bridgeIntent.component = ComponentName(
+            forwarder.activityInfo.packageName,
+            forwarder.activityInfo.name
+        )
 
         val started = runCatching {
             launcherContext.startActivity(bridgeIntent)
-        }.isSuccess
-        if (!started) {
+        }
+        if (started.isFailure) {
+            val err = started.exceptionOrNull()
+            lastError = "Could not start bridge (${forwarder.activityInfo.name}): ${err?.javaClass?.simpleName}: ${err?.message}"
+            Log.w(TAG, lastError.orEmpty())
             return null
         }
 
-        return withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+        val result = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
             deferred.await()
         }
+        if (result == null && lastError == null) {
+            lastError = "Bridge handshake timed out (${forwarder.activityInfo.packageName}). Open Work tab Isolate once or check background restrictions."
+            Log.w(TAG, lastError.orEmpty())
+        }
+        return result
     }
 
     fun clear() {
         val current = controller
         controller = null
+        lastError = null
         runCatching { current?.asBinder()?.unlinkToDeath(deathRecipient, 0) }
     }
 
     companion object {
+        private const val TAG = "IsolateBridge"
         private const val CONNECT_TIMEOUT_MS = 4_000L
         private const val RETRY_DELAY_MS = 350L
     }

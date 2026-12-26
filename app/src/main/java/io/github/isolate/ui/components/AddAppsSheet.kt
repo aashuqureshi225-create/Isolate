@@ -75,6 +75,7 @@ fun AddAppsSheet(
     onToggleSelect: (String) -> Unit,
     onCloneSelected: (List<AppEntry>) -> Unit,
     onPickApkFile: () -> Unit,
+    onPickFilesToCopy: () -> Unit,
     onOpenPersonalIsolate: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -143,15 +144,15 @@ fun AddAppsSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Add Apps to Work Space",
+                        text = "Add Apps & Files to Work",
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary
                     )
                     Text(
                         text = if (isRunningInWorkProfile) {
-                            "Enable system apps, install an APK, or clone from Personal."
+                            "Enable system apps here, or open Personal Isolate to clone user apps & copy personal files."
                         } else {
-                            "Select installed apps to clone with fresh isolated storage."
+                            "Select installed apps, an .apk file, or photos/docs to copy into Work Space."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
@@ -169,7 +170,7 @@ fun AddAppsSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Quick actions: Install .apk file + (when inside Work Profile) jump to Personal to clone user apps.
+            // Quick actions: Install .apk file + Copy File/Photo + (inside Work) Open Personal Isolate.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -181,47 +182,71 @@ fun AddAppsSheet(
                         .weight(1f)
                         .height(42.dp),
                     shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     border = BorderStroke(0.75.dp, GlassBorderStrong),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
                 ) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_plus),
                         contentDescription = null,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(14.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = "Install .apk File",
+                        text = "Install .apk",
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1
                     )
                 }
 
-                if (isRunningInWorkProfile) {
-                    OutlinedButton(
-                        onClick = onOpenPersonalIsolate,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        border = BorderStroke(0.75.dp, GlassBorderStrong),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_open),
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Clone Personal",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1
-                        )
-                    }
+                OutlinedButton(
+                    onClick = onPickFilesToCopy,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    border = BorderStroke(0.75.dp, GlassBorderStrong),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_open),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Copy Files",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (isRunningInWorkProfile) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenPersonalIsolate,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp),
+                    shape = CircleShape,
+                    border = BorderStroke(0.75.dp, GlassBorderStrong),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_open),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Open Personal Isolate to Clone Apps / Copy Personal Files",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
                 }
             }
 

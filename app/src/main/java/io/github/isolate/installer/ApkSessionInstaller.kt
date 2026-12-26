@@ -66,7 +66,7 @@ class ApkSessionInstaller(private val context: Context) {
                     else -> deferred.complete(
                         Result.failure(
                             IllegalStateException(
-                                message ?: "Install failed (status $status) for $displayName"
+                                message ?: describeStatus(status, displayName)
                             )
                         )
                     )
@@ -199,5 +199,16 @@ class ApkSessionInstaller(private val context: Context) {
         private const val ACTION_INSTALL_PREFIX = "io.github.isolate.action.INSTALL_RESULT"
         private const val ACTION_UNINSTALL_PREFIX = "io.github.isolate.action.UNINSTALL_RESULT"
         private const val INSTALL_TIMEOUT_MS = 60_000L
+
+        private fun describeStatus(status: Int, target: String): String = when (status) {
+            PackageInstaller.STATUS_FAILURE_ABORTED -> "Install aborted for $target"
+            PackageInstaller.STATUS_FAILURE_BLOCKED -> "Install blocked by system/Play Protect for $target"
+            PackageInstaller.STATUS_FAILURE_CONFLICT -> "Conflicting package/signature already installed for $target"
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "$target is incompatible with this device/profile"
+            PackageInstaller.STATUS_FAILURE_INVALID -> "Invalid or incomplete APK package for $target"
+            PackageInstaller.STATUS_FAILURE_STORAGE -> "Insufficient storage to install $target"
+            PackageInstaller.STATUS_FAILURE_TIMEOUT -> "Install timed out for $target"
+            else -> "Install failed (status $status) for $target"
+        }
     }
 }

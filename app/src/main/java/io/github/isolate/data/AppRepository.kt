@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.UserManager
+import android.provider.OpenableColumns
 import io.github.isolate.MainActivity
 import io.github.isolate.admin.WorkProfilePolicyManager
 import io.github.isolate.ipc.WorkProfileBridgeClient
@@ -52,13 +53,18 @@ class AppRepository(private val appContext: Context) {
 
     fun ensureOwnerSetup() {
         if (policyManager.isProfileOwner) {
-            policyManager.ensureInternalBridgeConfigured()
+            policyManager.ensureInternalBridgeConfigured(force = true)
         }
+    }
+
+    private fun bridgeUnavailableMessage(): String {
+        val reason = bridgeClient.lastError?.takeIf { it.isNotBlank() }
+        return reason ?: "Work Space bridge unavailable. Open Isolate in Work Space first."
     }
 
     suspend fun loadSnapshot(): DashboardSnapshot = withContext(Dispatchers.IO) {
         if (policyManager.isProfileOwner) {
-            policyManager.ensureInternalBridgeConfigured()
+            policyManager.ensureInternalBridgeConfigured(force = false)
             val workApps = policyManager.listLocalApps(includeHiddenAndDisabled = true)
             val availableSystemApps = policyManager.listAvailableSystemApps()
             val frozenCount = workApps.count { it.isFrozen && !it.isSelf }
@@ -68,6 +74,7 @@ class AppRepository(private val appContext: Context) {
                 status = baseStatus.copy(
                     totalWorkApps = launchableWorkCount,
                     frozenWorkApps = frozenCount,
+                    bridgeDiagnostic = "Direct Profile Owner mode",
                     isolationPolicy = policyManager.readIsolationPolicy()
                 ),
                 personalApps = emptyList(),
@@ -83,16 +90,25 @@ class AppRepository(private val appContext: Context) {
         var availableSystemApps: List<AppEntry> = emptyList()
         var policyState = IsolationPolicyState()
         var bridgeUp = false
+        var diagnostic = ""
 
         if (baseStatus.state == ProfileState.ACTIVE) {
             val remote = bridgeClient.getOrConnect()
-            if (remote != null && runCatching { remote.isProfileOwner }.getOrDefault(false)) {
-                bridgeUp = true
-                workApps = runCatching { remote.listWorkApps() }.getOrDefault(emptyList())
-                availableSystemApps = runCatching { remote.listAvailableSystemApps() }.getOrDefault(emptyList())
-                policyState = runCatching {
-                    IsolationPolicyState.fromBundle(remote.getIsolationPolicy())
-                }.getOrDefault(IsolationPolicyState())
+            if (remote != null) {
+                val ownerOk = runCatching { remote.isProfileOwner }.getOrDefault(false)
+                if (ownerOk) {
+                    bridgeUp = true
+                    diagnostic = "Connected via one-way IPC bridge"
+                    workApps = runCatching { remote.listWorkApps() }.getOrDefault(emptyList())
+                    availableSystemApps = runCatching { remote.listAvailableSystemApps() }.getOrDefault(emptyList())
+                    policyState = runCatching {
+                        IsolationPolicyState.fromBundle(remote.getIsolationPolicy())
+                    }.getOrDefault(IsolationPolicyState())
+                } else {
+                    diagnostic = "Connected stub reported isProfileOwner == false"
+                }
+            } else {
+                diagnostic = bridgeUnavailableMessage()
             }
         }
 
@@ -115,9 +131,10 @@ class AppRepository(private val appContext: Context) {
             bridgeConnected = bridgeUp,
             totalWorkApps = launchableWorkCount,
             frozenWorkApps = frozenCount,
+            bridgeDiagnostic = diagnostic,
             isolationPolicy = policyState,
             detailMessage = if (baseStatus.state == ProfileState.ACTIVE && !bridgeUp) {
-                "Work Space exists. Tap Open Work Space once to activate the management bridge."
+                diagnostic
             } else {
                 baseStatus.detailMessage
             }
@@ -141,7 +158,7 @@ class AppRepository(private val appContext: Context) {
 
         val remote = bridgeClient.getOrConnect()
             ?: return@withContext Result.failure(
-                IllegalStateException("Work Space bridge unavailable. Open Isolate in Work Space first.")
+                IllegalStateException(bridgeUnavailableMessage())
             )
 
         // Fast path: enableSystemApp() for system apps or installExistingPackage() on API 28+.
@@ -155,22 +172,20 @@ class AppRepository(private val appContext: Context) {
             )
         }
 
-        // Fallback path for API 26–27 or ROMs where installExistingPackage returns false.
-        if (!app.isSystemApp) {
-            val fds = openApkDescriptors(app.packageName)
-            if (fds.isNotEmpty()) {
-                val streamError = runCatching {
-                    remote.installFromDescriptors(app.packageName, fds.toTypedArray())
-                }.getOrElse { t ->
-                    fds.forEach { runCatching { it.close() } }
-                    return@withContext Result.failure(t)
-                }
+        // Fallback path for API 26–27 or ROMs where enableSystemApp / installExistingPackage fails.
+        val fds = openApkDescriptors(app.packageName)
+        if (fds.isNotEmpty()) {
+            val streamError = runCatching {
+                remote.installFromDescriptors(app.packageName, fds.toTypedArray())
+            }.getOrElse { t ->
                 fds.forEach { runCatching { it.close() } }
-                if (streamError.isEmpty()) {
-                    return@withContext Result.success("Installed ${app.label} into Work Space")
-                }
-                return@withContext Result.failure(IllegalStateException(streamError))
+                return@withContext Result.failure(t)
             }
+            fds.forEach { runCatching { it.close() } }
+            if (streamError.isEmpty()) {
+                return@withContext Result.success("Installed ${app.label} into Work Space")
+            }
+            return@withContext Result.failure(IllegalStateException("$streamError (after: $error)"))
         }
 
         Result.failure(IllegalStateException(error))
@@ -209,7 +224,7 @@ class AppRepository(private val appContext: Context) {
             ?: run {
                 runCatching { pfd.close() }
                 return@withContext Result.failure(
-                    IllegalStateException("Work Space bridge unavailable. Open Isolate in Work Space once.")
+                    IllegalStateException(bridgeUnavailableMessage())
                 )
             }
 
@@ -225,6 +240,72 @@ class AppRepository(private val appContext: Context) {
         } else {
             Result.failure(IllegalStateException(error))
         }
+    }
+
+    suspend fun copyFilesToWork(uris: List<Uri>): BatchCloneSummary = withContext(Dispatchers.IO) {
+        var succeeded = 0
+        var failed = 0
+        var firstError: String? = null
+        uris.forEach { uri ->
+            val displayName = resolveDisplayName(uri)
+            val mimeType = runCatching { appContext.contentResolver.getType(uri) }.getOrNull()
+            val pfd = runCatching {
+                appContext.contentResolver.openFileDescriptor(uri, "r")
+            }.getOrNull()
+            if (pfd == null) {
+                failed++
+                if (firstError == null) firstError = "Could not open ${displayName ?: "selected file"}"
+                return@forEach
+            }
+
+            val res: Result<String> = if (policyManager.isProfileOwner) {
+                policyManager.copyFileToWork(displayName, mimeType, pfd)
+            } else {
+                val remote = bridgeClient.getOrConnect()
+                if (remote == null) {
+                    runCatching { pfd.close() }
+                    Result.failure(IllegalStateException(bridgeUnavailableMessage()))
+                } else {
+                    val err = runCatching {
+                        remote.copyFileToWork(displayName, mimeType, pfd)
+                    }.getOrElse { t ->
+                        runCatching { pfd.close() }
+                        return@forEach run {
+                            failed++
+                            if (firstError == null) firstError = t.message
+                        }
+                    }
+                    runCatching { pfd.close() }
+                    if (err.isEmpty()) Result.success("Copied")
+                    else Result.failure(IllegalStateException(err))
+                }
+            }
+
+            if (res.isSuccess) {
+                succeeded++
+            } else {
+                failed++
+                if (firstError == null) firstError = res.exceptionOrNull()?.message
+            }
+        }
+        BatchCloneSummary(succeeded = succeeded, failed = failed, firstError = firstError)
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        return runCatching {
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment
     }
 
     private fun openApkDescriptors(packageName: String): List<ParcelFileDescriptor> {

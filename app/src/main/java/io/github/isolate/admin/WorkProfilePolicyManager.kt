@@ -170,8 +170,9 @@ class WorkProfilePolicyManager(private val context: Context) {
      *
      * No ACTION_SEND, ACTION_VIEW, or file-sharing intent filters are added.
      */
-    fun ensureInternalBridgeConfigured() {
+    fun ensureInternalBridgeConfigured(force: Boolean = false) {
         if (!isProfileOwner) return
+        if (!force && bridgeConfiguredInProcess) return
 
         val bridgeComponent = ComponentName(context, WorkProfileBridgeActivity::class.java)
         packageManager.setComponentEnabledSetting(
@@ -190,6 +191,7 @@ class WorkProfilePolicyManager(private val context: Context) {
             controlFilter,
             DevicePolicyManager.FLAG_PARENT_CAN_ACCESS_MANAGED
         )
+        bridgeConfiguredInProcess = true
     }
 
     /**
@@ -359,28 +361,43 @@ class WorkProfilePolicyManager(private val context: Context) {
         }
 
         val allLaunchablePackages = queryLaunchablePackages(includeUninstalled = true)
+        val alwaysInclude = setOf(
+            "com.android.vending",
+            "com.google.android.gms",
+            "com.android.chrome"
+        )
 
         return allPackages.mapNotNull { info ->
             val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             val isInstalledFlag = (info.flags and ApplicationInfo.FLAG_INSTALLED) != 0
             if (!isSystem || isInstalledFlag) return@mapNotNull null
+
+            val pkg = info.packageName
+            if (pkg.contains(".overlay") || pkg.contains(".auto_generated_rro")) {
+                return@mapNotNull null
+            }
+            val launchable = pkg in allLaunchablePackages
+            if (!launchable && pkg !in alwaysInclude) {
+                return@mapNotNull null
+            }
+
             val isHidden = runCatching {
-                dpm.isApplicationHidden(adminComponent, info.packageName)
+                dpm.isApplicationHidden(adminComponent, pkg)
             }.getOrDefault(false)
             if (isHidden) return@mapNotNull null
 
             val label = runCatching { info.loadLabel(packageManager).toString() }
-                .getOrDefault(info.packageName)
-                .ifBlank { info.packageName }
+                .getOrDefault(pkg)
+                .ifBlank { pkg }
 
             AppEntry(
-                packageName = info.packageName,
+                packageName = pkg,
                 label = label,
                 isSystemApp = true,
                 isInstalledInWork = false,
                 isFrozen = false,
-                isLaunchable = info.packageName in allLaunchablePackages,
-                isSelf = info.packageName == context.packageName
+                isLaunchable = launchable,
+                isSelf = pkg == context.packageName
             )
         }.distinctBy { it.packageName }
             .sortedWith(compareByDescending<AppEntry> { it.isLaunchable }.thenBy { it.label.lowercase() }.thenBy { it.packageName })
@@ -399,6 +416,26 @@ class WorkProfilePolicyManager(private val context: Context) {
             packageName = null,
             apkDescriptors = listOf(apkDescriptor)
         ).map { "Installed APK into Work Space" }
+    }
+
+    /**
+     * Copies a user-selected file or photo into Work Space MediaStore (Pictures/Isolate or Download/Isolate).
+     */
+    fun copyFileToWork(
+        displayName: String?,
+        mimeType: String?,
+        descriptor: ParcelFileDescriptor
+    ): Result<String> {
+        if (!isProfileOwner) {
+            runCatching { descriptor.close() }
+            return Result.failure(SecurityException("Only the Work Profile owner can import files"))
+        }
+        return io.github.isolate.data.WorkProfileFileImporter.importDescriptor(
+            context = context,
+            rawFileName = displayName,
+            rawMimeType = mimeType,
+            descriptor = descriptor
+        )
     }
 
     private fun queryLaunchablePackages(includeUninstalled: Boolean = false): Set<String> {
@@ -582,5 +619,8 @@ class WorkProfilePolicyManager(private val context: Context) {
 
     companion object {
         const val ACTION_WORK_IPC_BRIDGE = "io.github.isolate.action.WORK_IPC_BRIDGE"
+
+        @Volatile
+        private var bridgeConfiguredInProcess = false
     }
 }

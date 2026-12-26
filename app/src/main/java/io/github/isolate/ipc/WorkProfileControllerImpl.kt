@@ -73,6 +73,16 @@ class WorkProfileControllerImpl(
         return result.exceptionOrNull()?.message.orEmpty()
     }
 
+    override fun copyFileToWork(
+        displayName: String?,
+        mimeType: String?,
+        fileDescriptor: ParcelFileDescriptor?
+    ): String {
+        val fd = fileDescriptor ?: return "No file descriptor supplied"
+        val result = policyManager.copyFileToWork(displayName, mimeType, fd)
+        return result.exceptionOrNull()?.message.orEmpty()
+    }
+
     override fun setAppFrozen(packageName: String?, frozen: Boolean): String {
         val pkg = packageName?.takeIf { it.isNotBlank() } ?: return "Invalid package name"
         val result = policyManager.setAppFrozen(pkg, frozen)

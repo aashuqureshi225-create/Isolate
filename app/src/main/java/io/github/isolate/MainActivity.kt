@@ -3,6 +3,7 @@ package io.github.isolate
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -22,6 +23,7 @@ import io.github.isolate.ui.theme.IsolateTheme
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private var lastAutoRefreshMs: Long = 0L
 
     private val provisioningLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -31,6 +33,7 @@ class MainActivity : ComponentActivity() {
         } else {
             viewModel.notifyMessage("Work Space setup cancelled.")
         }
+        lastAutoRefreshMs = SystemClock.elapsedRealtime()
         viewModel.refresh()
     }
 
@@ -39,6 +42,14 @@ class MainActivity : ComponentActivity() {
     ) { uri ->
         if (uri != null) {
             viewModel.installApkFromUri(uri)
+        }
+    }
+
+    private val filePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.copyFilesToWork(uris)
         }
     }
 
@@ -70,7 +81,10 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState,
                     snackbarHostState = snackbarHostState,
                     onCreateWorkProfile = ::launchWorkProfileProvisioning,
-                    onRefresh = viewModel::refresh,
+                    onRefresh = {
+                        lastAutoRefreshMs = SystemClock.elapsedRealtime()
+                        viewModel.refresh()
+                    },
                     onTabSelected = viewModel::selectTab,
                     onSearchChanged = viewModel::updateSearchQuery,
                     onFilterSelected = viewModel::selectFilter,
@@ -79,6 +93,7 @@ class MainActivity : ComponentActivity() {
                     onTogglePackageSelection = viewModel::togglePackageSelection,
                     onCloneSelectedApps = viewModel::cloneSelectedApps,
                     onPickApkFile = ::launchApkPicker,
+                    onPickFilesToCopy = ::launchFilePicker,
                     onOpenIsolationSheet = viewModel::setIsolationSheetVisible,
                     onRequestDeleteDialog = viewModel::setDeleteDialogVisible,
                     onConfirmDeleteProfile = viewModel::deleteWorkProfile,
@@ -99,7 +114,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.repository.attachActivity(this)
-        viewModel.refresh()
+        // Throttle automatic refresh so the invisible WorkProfileBridgeActivity trampoline
+        // returning immediately does not trigger a pause/resume reconnect loop.
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastAutoRefreshMs > RESUME_REFRESH_DEBOUNCE_MS) {
+            lastAutoRefreshMs = now
+            viewModel.refresh()
+        }
     }
 
     override fun onDestroy() {
@@ -132,5 +153,17 @@ class MainActivity : ComponentActivity() {
         } catch (e: ActivityNotFoundException) {
             viewModel.notifyMessage("No file picker available to select an APK file.")
         }
+    }
+
+    private fun launchFilePicker() {
+        try {
+            filePickerLauncher.launch(arrayOf("*/*"))
+        } catch (e: ActivityNotFoundException) {
+            viewModel.notifyMessage("No file picker available on this device.")
+        }
+    }
+
+    companion object {
+        private const val RESUME_REFRESH_DEBOUNCE_MS = 2_500L
     }
 }

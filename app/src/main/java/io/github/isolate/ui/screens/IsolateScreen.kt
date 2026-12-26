@@ -80,6 +80,7 @@ fun IsolateScreen(
     onTogglePackageSelection: (String) -> Unit,
     onCloneSelectedApps: (List<AppEntry>) -> Unit,
     onPickApkFile: () -> Unit,
+    onPickFilesToCopy: () -> Unit,
     onOpenIsolationSheet: (Boolean) -> Unit,
     onRequestDeleteDialog: (Boolean) -> Unit,
     onConfirmDeleteProfile: () -> Unit,
@@ -363,6 +364,7 @@ fun IsolateScreen(
             onToggleSelect = onTogglePackageSelection,
             onCloneSelected = onCloneSelectedApps,
             onPickApkFile = onPickApkFile,
+            onPickFilesToCopy = onPickFilesToCopy,
             onOpenPersonalIsolate = {
                 onOpenAddAppsSheet(false)
                 onOpenOtherProfile()
@@ -374,6 +376,7 @@ fun IsolateScreen(
     if (uiState.showIsolationSheet) {
         IsolationSheet(
             policy = uiState.status.isolationPolicy,
+            bridgeDiagnostic = uiState.status.bridgeDiagnostic,
             controlsEnabled = uiState.status.state == ProfileState.ACTIVE && uiState.status.bridgeConnected,
             onTogglePolicy = onTogglePolicy,
             onRequestDeleteProfile = { onRequestDeleteDialog(true) },

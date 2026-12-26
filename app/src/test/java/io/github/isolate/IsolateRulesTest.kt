@@ -178,4 +178,19 @@ class IsolateRulesTest {
         assertFalse(IsolateRules.isWipeConfirmed("DEL"))
         assertFalse(IsolateRules.isWipeConfirmed(""))
     }
+
+    @Test
+    fun sanitizeFileName_blocksPathTraversalAndSpecialChars() {
+        assertEquals(
+            "photo_1.jpg",
+            io.github.isolate.data.WorkProfileFileImporter.sanitizeFileName("../../DCIM/photo:1.jpg")
+        )
+        assertEquals(
+            "report (final).pdf",
+            io.github.isolate.data.WorkProfileFileImporter.sanitizeFileName("C:\\temp\\report (final).pdf")
+        )
+        assertTrue(
+            io.github.isolate.data.WorkProfileFileImporter.sanitizeFileName("...").startsWith("imported_")
+        )
+    }
 }

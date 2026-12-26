@@ -18,6 +18,7 @@ interface IWorkProfileController {
     String cloneOrEnableApp(String packageName, boolean isSystemHint);
     String installFromDescriptors(String packageName, in ParcelFileDescriptor[] apkDescriptors);
     String installApkStream(in ParcelFileDescriptor apkDescriptor);
+    String copyFileToWork(String displayName, String mimeType, in ParcelFileDescriptor fileDescriptor);
     String setAppFrozen(String packageName, boolean frozen);
     String removeWorkApp(String packageName, boolean isSystemApp);
     String launchWorkApp(String packageName);

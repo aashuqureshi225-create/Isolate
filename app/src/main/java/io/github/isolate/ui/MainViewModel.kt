@@ -191,6 +191,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun copyFilesToWork(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val state = _uiState.value.status.state
+        if (state != ProfileState.ACTIVE) {
+            emitMessage("Create and unpause Work Space before copying files.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBulkBusy = true, showAddAppsSheet = false) }
+            emitMessage("Copying ${uris.size} file(s) to Work Space…")
+            val summary = repository.copyFilesToWork(uris)
+            val msg = when {
+                summary.failed == 0 -> "Copied ${summary.succeeded} file(s) to Work Space (Pictures/Isolate or Download/Isolate)"
+                summary.succeeded == 0 -> summary.firstError ?: "Could not copy file(s)"
+                else -> "Copied ${summary.succeeded} file(s), ${summary.failed} failed: ${summary.firstError.orEmpty()}"
+            }
+            emitMessage(msg)
+            _uiState.update { it.copy(isBulkBusy = false) }
+        }
+    }
+
     fun setIsolationSheetVisible(visible: Boolean) {
         _uiState.update { it.copy(showIsolationSheet = visible) }
     }

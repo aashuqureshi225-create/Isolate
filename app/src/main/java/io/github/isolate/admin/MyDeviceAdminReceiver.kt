@@ -26,7 +26,7 @@ class MyDeviceAdminReceiver : DeviceAdminReceiver() {
 
         // Apply strict isolation defaults before bringing the Work Profile online.
         policyManager.applyStrictIsolationDefaults()
-        policyManager.ensureInternalBridgeConfigured()
+        policyManager.ensureInternalBridgeConfigured(force = true)
 
         // Label and enable the newly provisioned Work Profile.
         dpm.setProfileName(admin, context.getString(R.string.work_profile_name))
@@ -44,7 +44,7 @@ class MyDeviceAdminReceiver : DeviceAdminReceiver() {
         super.onEnabled(context, intent)
         val policyManager = WorkProfilePolicyManager(context.applicationContext)
         if (policyManager.isProfileOwner) {
-            policyManager.ensureInternalBridgeConfigured()
+            policyManager.ensureInternalBridgeConfigured(force = true)
         }
     }
 

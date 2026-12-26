@@ -19,5 +19,6 @@ data class ProfileStatusInfo(
     val totalWorkApps: Int = 0,
     val frozenWorkApps: Int = 0,
     val detailMessage: String = "",
+    val bridgeDiagnostic: String = "",
     val isolationPolicy: IsolationPolicyState = IsolationPolicyState()
 )

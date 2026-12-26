@@ -31,7 +31,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.github.isolate.R
 import io.github.isolate.data.IsolationPolicyState
@@ -50,12 +52,14 @@ import io.github.isolate.ui.theme.TextSecondary
 @Composable
 fun IsolationSheet(
     policy: IsolationPolicyState,
+    bridgeDiagnostic: String,
     controlsEnabled: Boolean,
     onTogglePolicy: (key: String, value: Boolean) -> Unit,
     onRequestDeleteProfile: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -135,7 +139,7 @@ fun IsolationSheet(
                 SheetDivider()
                 PolicyToggleRow(
                     title = "Block Share Into Work Space",
-                    subtitle = "DISALLOW_SHARE_INTO_MANAGED_PROFILE (API 28+)",
+                    subtitle = "Toggle OFF to share photos/links from Personal into Work",
                     checked = policy.shareIntoWorkBlocked,
                     enabled = controlsEnabled,
                     onCheckedChange = {
@@ -145,7 +149,7 @@ fun IsolationSheet(
                 SheetDivider()
                 PolicyToggleRow(
                     title = "Isolate Clipboard",
-                    subtitle = "DISALLOW_CROSS_PROFILE_COPY_PASTE",
+                    subtitle = "Toggle OFF to allow copy/paste between Personal and Work",
                     checked = policy.crossProfileCopyPasteBlocked,
                     enabled = controlsEnabled,
                     onCheckedChange = {
@@ -174,6 +178,42 @@ fun IsolationSheet(
                     }
                     MicroTag(
                         label = if (policy.crossProfileCalendarDisabled) "LOCKED" else "OPEN"
+                    )
+                }
+            }
+
+            if (bridgeDiagnostic.isNotBlank()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                GlassCard(
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Bridge Diagnostics",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        OutlinedButton(
+                            onClick = { clipboard.setText(AnnotatedString(bridgeDiagnostic)) },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            border = BorderStroke(0.75.dp, GlassBorderStrong),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text(text = "Copy", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = bridgeDiagnostic,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
                     )
                 }
             }

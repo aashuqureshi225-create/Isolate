@@ -3,6 +3,7 @@ package io.github.isolate.ipc
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import io.github.isolate.admin.WorkProfilePolicyManager
 
 /**
@@ -20,17 +21,22 @@ class WorkProfileBridgeActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val policyManager = WorkProfilePolicyManager(applicationContext)
-        if (intent?.action == WorkProfilePolicyManager.ACTION_WORK_IPC_BRIDGE &&
-            policyManager.isProfileOwner
-        ) {
+        if (intent?.action != WorkProfilePolicyManager.ACTION_WORK_IPC_BRIDGE) {
+            Log.w(TAG, "Ignoring unexpected action: ${intent?.action}")
+        } else if (!policyManager.isProfileOwner) {
+            Log.w(TAG, "Refusing bridge request: not running as Profile Owner")
+        } else {
             val bridgeBundle = intent.getBundleExtra(EXTRA_BRIDGE_BUNDLE)
             val callbackBinder = bridgeBundle?.getBinder(EXTRA_RESULT_BINDER)
-            if (callbackBinder != null) {
+            if (callbackBinder == null) {
+                Log.w(TAG, "Bridge intent arrived without callback Binder extra")
+            } else {
                 val callback = IWorkProfileResultCallback.Stub.asInterface(callbackBinder)
                 val controller = controllerSingleton ?: WorkProfileControllerImpl(applicationContext).also {
                     controllerSingleton = it
                 }
                 runCatching { callback.onControllerReady(controller.asBinder()) }
+                    .onFailure { Log.w(TAG, "onControllerReady callback failed", it) }
             }
         }
 
@@ -49,6 +55,7 @@ class WorkProfileBridgeActivity : Activity() {
     }
 
     companion object {
+        private const val TAG = "IsolateBridge"
         const val EXTRA_BRIDGE_BUNDLE = "io.github.isolate.extra.BRIDGE_BUNDLE"
         const val EXTRA_RESULT_BINDER = "io.github.isolate.extra.RESULT_BINDER"
 
