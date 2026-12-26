@@ -2,7 +2,6 @@ package io.github.isolate.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,10 +36,14 @@ import io.github.isolate.ui.theme.TextPrimary
 import io.github.isolate.ui.theme.TextSecondary
 import io.github.isolate.ui.theme.TextTertiary
 
+/**
+ * Clean, minimal row for adding an app from Personal (or enabling a disabled system app).
+ * Hides technical package names unless the user is actively searching.
+ */
 @Composable
 fun PersonalAppRow(
     app: AppEntry,
-    canClone: Boolean,
+    showPackageName: Boolean,
     isBusy: Boolean,
     onCloneOrUnfreeze: () -> Unit,
     onOpenInWork: () -> Unit,
@@ -48,7 +51,7 @@ fun PersonalAppRow(
 ) {
     GlassCard(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
     ) {
         Row(
@@ -59,7 +62,8 @@ fun PersonalAppRow(
                 packageName = app.packageName,
                 label = app.label,
                 preferWorkBadge = false,
-                dimmed = false
+                dimmed = false,
+                size = 42.dp
             )
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -72,30 +76,23 @@ fun PersonalAppRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = app.packageName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(5.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (app.isSystemApp) MicroTag(label = "SYS")
-                    if (app.isInstalledInWork && !app.isFrozen) {
-                        MicroTag(
-                            label = "CLONED",
-                            containerColor = Color.White.copy(alpha = 0.14f),
-                            contentColor = TextPrimary
-                        )
-                    } else if (app.isInstalledInWork && app.isFrozen) {
-                        MicroTag(
-                            label = "PAUSED",
-                            containerColor = StatusPausedDot.copy(alpha = 0.15f),
-                            contentColor = StatusPausedDot
-                        )
-                    }
+                if (showPackageName) {
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = app.packageName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (app.isInstalledInWork) {
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = if (app.isFrozen) "Paused in Work" else "In Work Space",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (app.isFrozen) StatusPausedDot else TextTertiary,
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -104,20 +101,25 @@ fun PersonalAppRow(
             when {
                 isBusy -> CircularProgressIndicator(
                     modifier = Modifier
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = 14.dp)
                         .size(18.dp),
                     strokeWidth = 2.dp,
                     color = TextPrimary
                 )
-                app.isSelf -> MicroTag(label = "HOST")
+                app.isSelf -> Text(
+                    text = "This app",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextTertiary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
                 app.isInstalledInWork && !app.isFrozen -> Surface(
                     shape = CircleShape,
                     color = Color.White.copy(alpha = 0.08f),
-                    border = BorderStroke(0.75.dp, GlassBorderStrong.copy(alpha = 0.18f)),
+                    border = BorderStroke(0.5.dp, GlassBorderStrong.copy(alpha = 0.20f)),
                     onClick = onOpenInWork
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -137,44 +139,36 @@ fun PersonalAppRow(
                 app.isInstalledInWork && app.isFrozen -> Surface(
                     shape = CircleShape,
                     color = StatusPausedDot.copy(alpha = 0.16f),
-                    border = BorderStroke(0.75.dp, StatusPausedDot.copy(alpha = 0.45f)),
                     onClick = onCloneOrUnfreeze
                 ) {
                     Text(
                         text = "Resume",
                         style = MaterialTheme.typography.labelMedium,
                         color = StatusPausedDot,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
                     )
                 }
                 else -> Surface(
                     shape = CircleShape,
-                    color = if (canClone) TextPrimary else Color.White.copy(alpha = 0.08f),
+                    color = TextPrimary,
                     onClick = onCloneOrUnfreeze
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_plus),
-                            contentDescription = null,
-                            tint = if (canClone) PureBlack else TextSecondary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Clone",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (canClone) PureBlack else TextSecondary
-                        )
-                    }
+                    Text(
+                        text = "Add",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PureBlack,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * Clean row for apps inside Work Space: tap to launch, toggle switch to pause/resume,
+ * small remove icon on the right.
+ */
 @Composable
 fun WorkAppRow(
     app: AppEntry,
@@ -189,7 +183,7 @@ fun WorkAppRow(
         modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = !app.isFrozen && !app.isSelf, onClick = onLaunch),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
     ) {
         Row(
@@ -200,7 +194,8 @@ fun WorkAppRow(
                 packageName = app.packageName,
                 label = app.label,
                 preferWorkBadge = preferWorkBadge,
-                dimmed = app.isFrozen
+                dimmed = app.isFrozen,
+                size = 42.dp
             )
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -213,25 +208,13 @@ fun WorkAppRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = app.packageName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(5.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (app.isSystemApp) MicroTag(label = "SYS")
-                    MicroTag(
-                        label = if (app.isFrozen) "PAUSED" else "ACTIVE",
-                        containerColor = if (app.isFrozen) {
-                            StatusPausedDot.copy(alpha = 0.15f)
-                        } else {
-                            Color.White.copy(alpha = 0.10f)
-                        },
-                        contentColor = if (app.isFrozen) StatusPausedDot else TextSecondary
+                if (app.isFrozen) {
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = "Paused",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = StatusPausedDot,
+                        maxLines = 1
                     )
                 }
             }
@@ -241,14 +224,18 @@ fun WorkAppRow(
             when {
                 isBusy -> CircularProgressIndicator(
                     modifier = Modifier
-                        .padding(horizontal = 10.dp)
+                        .padding(horizontal = 12.dp)
                         .size(18.dp),
                     strokeWidth = 2.dp,
                     color = TextPrimary
                 )
-                app.isSelf -> MicroTag(label = "OWNER")
+                app.isSelf -> Text(
+                    text = "Owner",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextTertiary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
                 else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Checked = Active (unfrozen), Unchecked = Paused/Frozen via setApplicationHidden.
                     Switch(
                         checked = !app.isFrozen,
                         onCheckedChange = { active -> onToggleFrozen(!active) },
@@ -263,10 +250,10 @@ fun WorkAppRow(
                     Spacer(modifier = Modifier.width(4.dp))
                     GlassIconButton(
                         iconRes = R.drawable.ic_trash,
-                        contentDescription = if (app.isSystemApp) "Hide system app" else "Uninstall app",
+                        contentDescription = if (app.isSystemApp) "Hide app" else "Remove app",
                         onClick = onRequestRemove,
                         size = 34.dp,
-                        tint = TextSecondary
+                        tint = TextTertiary
                     )
                 }
             }

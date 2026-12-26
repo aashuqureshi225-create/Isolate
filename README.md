@@ -87,13 +87,14 @@ Isolate/
    - To manage Work apps from the **Personal (Main)** UI without adding any data/file-sharing bridge, the Profile Owner registers **one** private non-data intent filter (`io.github.isolate.action.WORK_IPC_BRIDGE`) with `FLAG_PARENT_CAN_ACCESS_MANAGED` (one-way: Personal → Work).
    - `WorkProfileBridgeActivity` is **disabled by default in the manifest**, enabled programmatically **only inside the Work Profile** (preventing disambiguation dialogs), and guarded by a **`signature`-level custom permission** (`io.github.isolate.permission.WORK_BRIDGE`).
 
-4. **App Cloning, APK Install, Freezing & Teardown**
-   - **Add Apps sheet & FAB (`+ Add Apps`):** Available on both tabs whenever Work Space is active — supports multi-select batch cloning of installed Personal apps, enabling disabled system apps (`Play Store`, browser, etc.), and picking standalone `.apk` files via Android's Storage Access Framework (`OpenDocument`, zero storage permission required).
-   - **System apps:** `DevicePolicyManager.enableSystemApp()` (disabled system apps are listed separately via `listAvailableSystemApps()` so they remain discoverable even when `EXTRA_PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED = false`).
-   - **User apps (API 28+):** `DevicePolicyManager.installExistingPackage()` — instant, zero-copy, split-APK safe, copies **no** personal app data.
-   - **Fallback (API 26–27 or OEM quirks):** Streams base + split APK descriptors over Binder into `PackageInstaller.Session` inside the Work Profile (`ApkSessionInstaller`).
+4. **App Cloning, File Copy, Freezing & Teardown (`v2.0.0`)**
+   - **Clean 2-tab UI:** **Work Space** (tap to launch, switch to pause/resume, trash to remove) and **Add Apps** (shows user-installed apps like *Mandi ERP* first by default, with a **System** chip and instant search).
+   - **User apps (Android 9–17):** Personally-owned Work Profiles are unaffiliated (`isAffiliatedUser() == false`), so `dpm.installExistingPackage()` fails on Android 9–17. Isolate streams base + split APKs straight into `PackageInstaller.Session` with `USER_ACTION_NOT_REQUIRED` (API 31+) and `INSTALL_REASON_USER`.
+   - **System apps:** `DevicePolicyManager.enableSystemApp()` (disabled system apps like Play Store and Chrome remain discoverable via `listAvailableSystemApps()`), with APK-stream fallback if needed.
+   - **Copy File & Install `.apk`:** Uses Android's Storage Access Framework (`OpenMultipleDocuments` / `OpenDocument`, zero broad storage permissions) to copy user-selected photos/docs into Work Space (`Pictures/Isolate` or `Download/Isolate`) or install standalone `.apk` files.
    - **Pause / Freeze:** `DevicePolicyManager.setApplicationHidden(admin, pkg, true)` hides and stops work apps until resumed. Guards against freezing Isolate itself.
-   - **Delete Work Profile:** `DevicePolicyManager.wipeData(0)` guarded by an explicit `isProfileOwner` runtime check and a typed **`DELETE`** confirmation dialog — erases **only** the Work Profile.
+   - **Delete Work Space:** `DevicePolicyManager.wipeData(0)` guarded by an explicit `isProfileOwner` runtime check and a typed **`DELETE`** confirmation dialog — erases **only** the Work Profile.
+   - **Android 17 compatibility:** Uses Binder IPC over `FLAG_PARENT_CAN_ACCESS_MANAGED` (does **not** use cross-profile `127.0.0.1` loopback, which Android 17 blocks by default).
 
 ---
 

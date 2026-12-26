@@ -510,23 +510,26 @@ class WorkProfilePolicyManager(private val context: Context) {
         priorError: Throwable?
     ): Result<String> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val installed = runCatching {
-                dpm.installExistingPackage(adminComponent, packageName)
-            }.getOrDefault(false)
-            if (installed) {
-                apkDescriptors.forEach { runCatching { it.close() } }
-                return Result.success("Cloned $packageName into Work Space")
+            val affiliated = runCatching { dpm.isAffiliatedUser }.getOrDefault(false)
+            if (affiliated) {
+                val installed = runCatching {
+                    dpm.installExistingPackage(adminComponent, packageName)
+                }.getOrDefault(false)
+                if (installed) {
+                    apkDescriptors.forEach { runCatching { it.close() } }
+                    return Result.success("Cloned $packageName into Work Space")
+                }
             }
         }
 
         if (apkDescriptors.isNotEmpty()) {
             return apkInstaller.installFromFileDescriptors(packageName, apkDescriptors)
-                .map { "Installed $packageName via PackageInstaller" }
+                .map { "Installed $packageName into Work Space" }
         }
 
         return Result.failure(
             priorError ?: IllegalStateException(
-                "Could not clone $packageName (installExistingPackage returned false and no APK stream available)"
+                "Streaming APK required for $packageName on unaffiliated Work Profiles."
             )
         )
     }

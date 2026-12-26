@@ -24,36 +24,47 @@ import kotlinx.coroutines.launch
 
 data class MainUiState(
     val status: ProfileStatusInfo = ProfileStatusInfo(),
-    val selectedTab: ProfileTab = ProfileTab.PERSONAL,
+    val selectedTab: ProfileTab = ProfileTab.WORK,
     val searchQuery: String = "",
-    val selectedFilter: AppFilter = AppFilter.ALL,
-    val showNonLaunchable: Boolean = false,
+    // Default to user-installed apps so personal apps like Mandi ERP appear immediately.
+    val selectedFilter: AppFilter = AppFilter.USER,
     val personalApps: List<AppEntry> = emptyList(),
     val workApps: List<AppEntry> = emptyList(),
     val availableSystemApps: List<AppEntry> = emptyList(),
     val isLoading: Boolean = true,
     val busyPackage: String? = null,
     val isBulkBusy: Boolean = false,
-    val showAddAppsSheet: Boolean = false,
-    val selectedPackagesToClone: Set<String> = emptySet(),
     val showIsolationSheet: Boolean = false,
     val showDeleteDialog: Boolean = false,
     val pendingRemoveApp: AppEntry? = null
 ) {
-    val visiblePersonalApps: List<AppEntry>
+    val visibleAddApps: List<AppEntry>
+        get() {
+            val base = personalApps.filter { !it.isSelf }
+            val query = searchQuery.trim().lowercase()
+            return if (query.isNotEmpty()) {
+                // While searching, include both My Apps and System so any app is found in 1 step.
+                IsolateRules.filterApps(base, searchQuery, AppFilter.ALL, showNonLaunchable = true)
+            } else {
+                val filter = if (selectedFilter == AppFilter.SYSTEM) AppFilter.SYSTEM else AppFilter.USER
+                IsolateRules.filterApps(base, "", filter, showNonLaunchable = false)
+            }
+        }
+
+    val visibleAvailableSystemApps: List<AppEntry>
         get() = IsolateRules.filterApps(
-            apps = personalApps,
+            apps = availableSystemApps.filter { !it.isSelf },
             query = searchQuery,
-            filter = if (selectedFilter == AppFilter.FROZEN) AppFilter.ALL else selectedFilter,
-            showNonLaunchable = showNonLaunchable
+            filter = AppFilter.SYSTEM,
+            showNonLaunchable = searchQuery.isNotBlank()
         )
 
     val visibleWorkApps: List<AppEntry>
         get() = IsolateRules.filterApps(
-            apps = workApps,
+            apps = workApps.filter { !it.isSelf },
             query = searchQuery,
-            filter = selectedFilter,
-            showNonLaunchable = showNonLaunchable
+            filter = AppFilter.ALL,
+            showNonLaunchable = false
         )
 
     val allWorkAppsFrozen: Boolean
@@ -84,7 +95,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { current ->
                 val tab = if (!didSetInitialTab) {
                     didSetInitialTab = true
-                    if (snapshot.status.isRunningInWorkProfile) ProfileTab.WORK else ProfileTab.PERSONAL
+                    when {
+                        snapshot.status.isRunningInWorkProfile -> ProfileTab.WORK
+                        snapshot.status.state == ProfileState.ACTIVE &&
+                            snapshot.status.bridgeConnected &&
+                            snapshot.status.totalWorkApps == 0 -> ProfileTab.PERSONAL
+                        else -> ProfileTab.WORK
+                    }
                 } else {
                     current.selectedTab
                 }
@@ -101,14 +118,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: ProfileTab) {
-        _uiState.update { current ->
-            val adjustedFilter = if (tab == ProfileTab.PERSONAL && current.selectedFilter == AppFilter.FROZEN) {
-                AppFilter.ALL
-            } else {
-                current.selectedFilter
-            }
-            current.copy(selectedTab = tab, selectedFilter = adjustedFilter)
-        }
+        _uiState.update { it.copy(selectedTab = tab, searchQuery = "") }
     }
 
     fun updateSearchQuery(query: String) {
@@ -119,60 +129,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(selectedFilter = filter) }
     }
 
-    fun toggleShowNonLaunchable() {
-        _uiState.update { it.copy(showNonLaunchable = !it.showNonLaunchable) }
-    }
-
-    fun setAddAppsSheetVisible(visible: Boolean) {
-        _uiState.update {
-            it.copy(
-                showAddAppsSheet = visible,
-                selectedPackagesToClone = if (visible) it.selectedPackagesToClone else emptySet()
-            )
-        }
-    }
-
-    fun togglePackageSelection(packageName: String) {
-        _uiState.update { current ->
-            val next = if (packageName in current.selectedPackagesToClone) {
-                current.selectedPackagesToClone - packageName
-            } else {
-                current.selectedPackagesToClone + packageName
-            }
-            current.copy(selectedPackagesToClone = next)
-        }
-    }
-
-    fun cloneSelectedApps(apps: List<AppEntry>) {
-        if (apps.isEmpty()) return
-        val state = _uiState.value.status.state
-        if (state != ProfileState.ACTIVE) {
-            emitMessage(
-                if (state == ProfileState.PAUSED) "Unpause Work Space first."
-                else "Create a Work Space before adding apps."
-            )
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBulkBusy = true) }
-            val summary = repository.cloneMultipleApps(apps)
-            val msg = when {
-                summary.failed == 0 -> "Added ${summary.succeeded} app(s) to Work Space"
-                summary.succeeded == 0 -> summary.firstError ?: "Could not add selected apps"
-                else -> "Added ${summary.succeeded} app(s), ${summary.failed} failed: ${summary.firstError.orEmpty()}"
-            }
-            emitMessage(msg)
-            _uiState.update {
-                it.copy(
-                    isBulkBusy = false,
-                    showAddAppsSheet = false,
-                    selectedPackagesToClone = emptySet()
-                )
-            }
-            refresh()
-        }
-    }
-
     fun installApkFromUri(uri: Uri) {
         val state = _uiState.value.status.state
         if (state != ProfileState.ACTIVE) {
@@ -180,7 +136,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(isBulkBusy = true, showAddAppsSheet = false) }
+            _uiState.update { it.copy(isBulkBusy = true) }
             emitMessage("Installing APK into Work Space…")
             repository.installApkUri(uri).fold(
                 onSuccess = { msg -> emitMessage(msg) },
@@ -199,13 +155,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(isBulkBusy = true, showAddAppsSheet = false) }
-            emitMessage("Copying ${uris.size} file(s) to Work Space…")
+            _uiState.update { it.copy(isBulkBusy = true) }
+            emitMessage("Copying ${uris.size} file(s)…")
             val summary = repository.copyFilesToWork(uris)
             val msg = when {
-                summary.failed == 0 -> "Copied ${summary.succeeded} file(s) to Work Space (Pictures/Isolate or Download/Isolate)"
+                summary.failed == 0 -> "Copied ${summary.succeeded} file(s) to Work Space"
                 summary.succeeded == 0 -> summary.firstError ?: "Could not copy file(s)"
-                else -> "Copied ${summary.succeeded} file(s), ${summary.failed} failed: ${summary.firstError.orEmpty()}"
+                else -> "Copied ${summary.succeeded}, ${summary.failed} failed: ${summary.firstError.orEmpty()}"
             }
             emitMessage(msg)
             _uiState.update { it.copy(isBulkBusy = false) }
@@ -228,8 +184,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value.status.state
         if (state != ProfileState.ACTIVE) {
             emitMessage(
-                if (state == ProfileState.PAUSED) "Unpause Work Space first."
-                else "Create a Work Space before cloning apps."
+                if (state == ProfileState.PAUSED) "Resume Work Space first."
+                else "Create a Work Space before adding apps."
             )
             return
         }
@@ -237,13 +193,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(busyPackage = app.packageName) }
             val result = if (app.isInstalledInWork && app.isFrozen) {
                 repository.setAppFrozen(app.packageName, false)
-                    .map { "Unfroze ${app.label} in Work Space" }
+                    .map { "Resumed ${app.label}" }
             } else {
                 repository.cloneAppToWork(app)
             }
             result.fold(
                 onSuccess = { msg -> emitMessage(msg) },
-                onFailure = { err -> emitMessage(err.message ?: "Could not clone ${app.label}") }
+                onFailure = { err -> emitMessage(err.message ?: "Could not add ${app.label}") }
             )
             _uiState.update { it.copy(busyPackage = null) }
             refresh()
@@ -252,16 +208,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleAppFrozen(app: AppEntry, frozen: Boolean) {
         if (!IsolateRules.canFreezePackage(app.packageName, getApplication<Application>().packageName)) {
-            emitMessage("Isolate cannot freeze itself.")
+            emitMessage("Isolate cannot pause itself.")
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(busyPackage = app.packageName) }
             repository.setAppFrozen(app.packageName, frozen).fold(
                 onSuccess = {
-                    emitMessage(
-                        if (frozen) "Paused ${app.label}" else "Resumed ${app.label}"
-                    )
+                    emitMessage(if (frozen) "Paused ${app.label}" else "Resumed ${app.label}")
                 },
                 onFailure = { err ->
                     emitMessage(err.message ?: "Could not update ${app.label}")
@@ -277,9 +231,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isBulkBusy = true) }
             repository.freezeAllWorkApps(freeze).fold(
                 onSuccess = {
-                    emitMessage(
-                        if (freeze) "All work apps paused" else "All work apps resumed"
-                    )
+                    emitMessage(if (freeze) "All work apps paused" else "All work apps resumed")
                 },
                 onFailure = { err ->
                     emitMessage(err.message ?: "Could not update work apps")
@@ -305,12 +257,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun launchWorkApp(app: AppEntry) {
         if (app.isFrozen) {
-            emitMessage("${app.label} is paused. Toggle it on to launch.")
+            emitMessage("${app.label} is paused. Toggle it on first.")
             return
         }
         viewModelScope.launch {
             repository.launchWorkApp(app.packageName).onFailure { err ->
-                emitMessage(err.message ?: "Unable to launch ${app.label}")
+                emitMessage(err.message ?: "Unable to open ${app.label}")
             }
         }
     }
@@ -324,11 +276,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun tryResumePausedProfile() {
         repository.tryResumeQuietMode().fold(
             onSuccess = {
-                emitMessage("Requested Work Space unpause")
+                emitMessage("Requested Work Space resume")
                 refresh()
             },
             onFailure = { err ->
-                emitMessage(err.message ?: "Unpause Work Space from Android Quick Settings.")
+                emitMessage(err.message ?: "Resume Work Space from Quick Settings.")
             }
         )
     }
@@ -336,8 +288,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updatePolicy(policyKey: String, enabled: Boolean) {
         viewModelScope.launch {
             repository.updateIsolationPolicy(policyKey, enabled).fold(
-                onSuccess = { emitMessage("Isolation policy updated") },
-                onFailure = { err -> emitMessage(err.message ?: "Could not update policy") }
+                onSuccess = { emitMessage("Setting updated") },
+                onFailure = { err -> emitMessage(err.message ?: "Could not update setting") }
             )
             refresh()
         }
@@ -348,7 +300,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.wipeWorkProfile().fold(
                 onSuccess = {
-                    emitMessage("Work Space removal initiated. Personal data is untouched.")
+                    emitMessage("Work Space removed. Personal data is safe.")
                 },
                 onFailure = { err ->
                     emitMessage(err.message ?: "Could not delete Work Space")

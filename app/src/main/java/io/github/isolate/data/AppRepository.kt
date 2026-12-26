@@ -161,18 +161,54 @@ class AppRepository(private val appContext: Context) {
                 IllegalStateException(bridgeUnavailableMessage())
             )
 
-        // Fast path: enableSystemApp() for system apps or installExistingPackage() on API 28+.
+        // If already frozen inside Work Space, just unfreeze it immediately.
+        if (app.isInstalledInWork && app.isFrozen) {
+            val err = runCatching { remote.setAppFrozen(app.packageName, false) }
+                .getOrElse { return@withContext Result.failure(it) }
+            return@withContext if (err.isEmpty()) {
+                Result.success("Resumed ${app.label} in Work Space")
+            } else {
+                Result.failure(IllegalStateException(err))
+            }
+        }
+
+        // For user apps (like Mandi ERP), stream base + split APKs straight into PackageInstaller
+        // because personally-owned Work Profiles are unaffiliated (installExistingPackage fails on API 28+).
+        if (!app.isSystemApp) {
+            val fds = openApkDescriptors(app.packageName)
+            if (fds.isNotEmpty()) {
+                val streamError = runCatching {
+                    remote.installFromDescriptors(app.packageName, fds.toTypedArray())
+                }.getOrElse { t ->
+                    fds.forEach { runCatching { it.close() } }
+                    return@withContext Result.failure(t)
+                }
+                fds.forEach { runCatching { it.close() } }
+                if (streamError.isEmpty()) {
+                    return@withContext Result.success("Added ${app.label} to Work Space")
+                }
+                // Try remote cloneOrEnableApp as secondary fallback (e.g., affiliated devices).
+                val fallbackErr = runCatching {
+                    remote.cloneOrEnableApp(app.packageName, false)
+                }.getOrDefault(streamError)
+                return@withContext if (fallbackErr.isEmpty()) {
+                    Result.success("Added ${app.label} to Work Space")
+                } else {
+                    Result.failure(IllegalStateException(streamError))
+                }
+            }
+        }
+
+        // System apps (Play Store, Chrome, Camera, etc.) use enableSystemApp() first.
         val error = runCatching {
             remote.cloneOrEnableApp(app.packageName, app.isSystemApp)
         }.getOrElse { return@withContext Result.failure(it) }
 
         if (error.isEmpty()) {
-            return@withContext Result.success(
-                if (app.isFrozen) "Unfroze ${app.label} in Work Space" else "Cloned ${app.label} into Work Space"
-            )
+            return@withContext Result.success("Added ${app.label} to Work Space")
         }
 
-        // Fallback path for API 26–27 or ROMs where enableSystemApp / installExistingPackage fails.
+        // Fallback APK stream if enableSystemApp failed (e.g. Play Store-updated system app).
         val fds = openApkDescriptors(app.packageName)
         if (fds.isNotEmpty()) {
             val streamError = runCatching {
@@ -183,7 +219,7 @@ class AppRepository(private val appContext: Context) {
             }
             fds.forEach { runCatching { it.close() } }
             if (streamError.isEmpty()) {
-                return@withContext Result.success("Installed ${app.label} into Work Space")
+                return@withContext Result.success("Added ${app.label} to Work Space")
             }
             return@withContext Result.failure(IllegalStateException("$streamError (after: $error)"))
         }

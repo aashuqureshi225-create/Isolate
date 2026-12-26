@@ -55,13 +55,20 @@ class ApkSessionInstaller(private val context: Context) {
                         }
                         if (confirmIntent != null) {
                             confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(confirmIntent)
-                        }
-                        deferred.complete(
-                            Result.failure(
-                                IllegalStateException("System confirmation required to install $displayName")
+                            runCatching { context.startActivity(confirmIntent) }.onFailure {
+                                deferred.complete(
+                                    Result.failure(
+                                        IllegalStateException("Confirmation prompt blocked for $displayName")
+                                    )
+                                )
+                            }
+                        } else {
+                            deferred.complete(
+                                Result.failure(
+                                    IllegalStateException("System confirmation required to install $displayName")
+                                )
                             )
-                        )
+                        }
                     }
                     else -> deferred.complete(
                         Result.failure(
@@ -88,6 +95,10 @@ class ApkSessionInstaller(private val context: Context) {
             ).apply {
                 if (!packageName.isNullOrBlank()) {
                     setAppPackageName(packageName)
+                }
+                setInstallReason(android.content.pm.PackageManager.INSTALL_REASON_USER)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 }
             }
             sessionId = packageInstaller.createSession(params)

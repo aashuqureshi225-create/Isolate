@@ -56,6 +56,7 @@ fun IsolationSheet(
     controlsEnabled: Boolean,
     onTogglePolicy: (key: String, value: Boolean) -> Unit,
     onRequestDeleteProfile: () -> Unit,
+    onCopyDiagnostic: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -76,27 +77,14 @@ fun IsolationSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_shield),
-                    contentDescription = null,
-                    tint = TextPrimary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = "Isolation Controls",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
             Text(
-                text = "100% offline · zero INTERNET permission · zero analytics · zero file-sharing intent filters.",
+                text = "Privacy & Settings",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "100% offline · Zero trackers · No internet permission",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
             )
@@ -105,11 +93,11 @@ fun IsolationSheet(
 
             GlassCard(
                 shape = RoundedCornerShape(20.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 PolicyToggleRow(
-                    title = "Block Cross-Profile Contacts",
-                    subtitle = "setCrossProfileContactsSearchDisabled",
+                    title = "Hide Personal Contacts",
+                    subtitle = "Work apps cannot search personal contacts",
                     checked = policy.contactsSearchDisabled,
                     enabled = controlsEnabled,
                     onCheckedChange = {
@@ -118,8 +106,8 @@ fun IsolationSheet(
                 )
                 SheetDivider()
                 PolicyToggleRow(
-                    title = "Block Cross-Profile Caller ID",
-                    subtitle = "setCrossProfileCallerIdDisabled",
+                    title = "Hide Caller ID",
+                    subtitle = "Block cross-profile caller lookup",
                     checked = policy.callerIdDisabled,
                     enabled = controlsEnabled,
                     onCheckedChange = {
@@ -128,8 +116,8 @@ fun IsolationSheet(
                 )
                 SheetDivider()
                 PolicyToggleRow(
-                    title = "Block Bluetooth Contact Sharing",
-                    subtitle = "setBluetoothContactSharingDisabled",
+                    title = "Block Bluetooth Contacts",
+                    subtitle = "Keep work contacts off BT devices",
                     checked = policy.bluetoothContactSharingDisabled,
                     enabled = controlsEnabled,
                     onCheckedChange = {
@@ -138,55 +126,31 @@ fun IsolationSheet(
                 )
                 SheetDivider()
                 PolicyToggleRow(
-                    title = "Block Share Into Work Space",
-                    subtitle = "Toggle OFF to share photos/links from Personal into Work",
-                    checked = policy.shareIntoWorkBlocked,
+                    title = "Allow Share to Work",
+                    subtitle = "Share photos or links from Personal into Work",
+                    checked = !policy.shareIntoWorkBlocked,
                     enabled = controlsEnabled,
-                    onCheckedChange = {
-                        onTogglePolicy(WorkProfileControllerImpl.KEY_SHARE_INTO_WORK, it)
+                    onCheckedChange = { allow ->
+                        onTogglePolicy(WorkProfileControllerImpl.KEY_SHARE_INTO_WORK, !allow)
                     }
                 )
                 SheetDivider()
                 PolicyToggleRow(
-                    title = "Isolate Clipboard",
-                    subtitle = "Toggle OFF to allow copy/paste between Personal and Work",
-                    checked = policy.crossProfileCopyPasteBlocked,
+                    title = "Allow Copy / Paste",
+                    subtitle = "Paste text between Personal and Work",
+                    checked = !policy.crossProfileCopyPasteBlocked,
                     enabled = controlsEnabled,
-                    onCheckedChange = {
-                        onTogglePolicy(WorkProfileControllerImpl.KEY_COPY_PASTE, it)
+                    onCheckedChange = { allow ->
+                        onTogglePolicy(WorkProfileControllerImpl.KEY_COPY_PASTE, !allow)
                     }
                 )
-                SheetDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Cross-Profile Calendar",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "Locked to empty set (API 29+)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
-                    }
-                    MicroTag(
-                        label = if (policy.crossProfileCalendarDisabled) "LOCKED" else "OPEN"
-                    )
-                }
             }
 
             if (bridgeDiagnostic.isNotBlank()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 GlassCard(
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(16.dp)
+                    shape = RoundedCornerShape(18.dp),
+                    contentPadding = PaddingValues(14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -194,22 +158,25 @@ fun IsolationSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Bridge Diagnostics",
+                            text = "Connection Status",
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary
                         )
                         OutlinedButton(
-                            onClick = { clipboard.setText(AnnotatedString(bridgeDiagnostic)) },
+                            onClick = {
+                                clipboard.setText(AnnotatedString(bridgeDiagnostic))
+                                onCopyDiagnostic()
+                            },
                             shape = CircleShape,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            border = BorderStroke(0.75.dp, GlassBorderStrong),
+                            border = BorderStroke(0.5.dp, GlassBorderStrong),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                            modifier = Modifier.height(32.dp)
+                            modifier = Modifier.height(30.dp)
                         ) {
                             Text(text = "Copy", style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = bridgeDiagnostic,
                         style = MaterialTheme.typography.bodyMedium,
@@ -218,50 +185,33 @@ fun IsolationSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            GlassCard(
-                shape = RoundedCornerShape(20.dp),
-                contentPadding = PaddingValues(16.dp)
+            OutlinedButton(
+                onClick = onRequestDeleteProfile,
+                enabled = controlsEnabled,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+                shape = CircleShape,
+                border = BorderStroke(0.75.dp, DangerBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = DangerContainer,
+                    contentColor = DangerRed,
+                    disabledContentColor = TextSecondary
+                )
             ) {
-                Text(
-                    text = "Destroy Work Space",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = DangerRed
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_trash),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Calls DevicePolicyManager.wipeData(0) as Profile Owner. Erases only the Work Profile, its apps, files, and work Google account — personal data stays untouched.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
+                    text = "Delete Work Space",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (controlsEnabled) DangerRed else TextSecondary
                 )
-                Spacer(modifier = Modifier.height(14.dp))
-                OutlinedButton(
-                    onClick = onRequestDeleteProfile,
-                    enabled = controlsEnabled,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                    shape = CircleShape,
-                    border = BorderStroke(0.75.dp, DangerBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = DangerContainer,
-                        contentColor = DangerRed,
-                        disabledContentColor = TextSecondary
-                    )
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_trash),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Delete Work Profile",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (controlsEnabled) DangerRed else TextSecondary
-                    )
-                }
             }
         }
     }

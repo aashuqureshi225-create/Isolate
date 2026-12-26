@@ -45,50 +45,33 @@ import io.github.isolate.ui.theme.TextPrimary
 import io.github.isolate.ui.theme.TextSecondary
 
 /**
- * Translucent liquid-glass container over pure AMOLED black with a directional
- * specular edge gradient and subtle top-down light sheen.
+ * Calm, translucent obsidian card over pure AMOLED black with subtle hairline border.
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(20.dp),
     contentPadding: PaddingValues = PaddingValues(16.dp),
     highlighted: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val borderBrush = remember(highlighted) {
-        Brush.linearGradient(
-            colors = if (highlighted) {
-                listOf(
-                    Color.White.copy(alpha = 0.28f),
-                    Color.White.copy(alpha = 0.10f),
-                    Color.White.copy(alpha = 0.04f)
-                )
-            } else {
-                listOf(
-                    Color.White.copy(alpha = 0.18f),
-                    Color.White.copy(alpha = 0.06f),
-                    Color.White.copy(alpha = 0.03f)
-                )
-            }
-        )
+    val borderColor = if (highlighted) {
+        Color.White.copy(alpha = 0.16f)
+    } else {
+        Color.White.copy(alpha = 0.075f)
     }
 
-    val fillBrush = remember(highlighted) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (highlighted) 0.09f else 0.065f),
-                GlassBase.copy(alpha = 0.78f),
-                GlassBase.copy(alpha = 0.65f)
-            )
-        )
+    val fillColor = if (highlighted) {
+        Color(0xFF151518)
+    } else {
+        GlassBase.copy(alpha = 0.72f)
     }
 
     Column(
         modifier = modifier
             .clip(shape)
-            .background(fillBrush)
-            .border(width = 0.75.dp, brush = borderBrush, shape = shape)
+            .background(fillColor)
+            .border(width = 0.75.dp, color = borderColor, shape = shape)
             .padding(contentPadding),
         content = content
     )
@@ -102,31 +85,26 @@ fun GlassPillChip(
     modifier: Modifier = Modifier
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) TextPrimary else Color.White.copy(alpha = 0.05f),
+        targetValue = if (selected) TextPrimary else Color.White.copy(alpha = 0.06f),
         label = "chipBg"
     )
     val fg by animateColorAsState(
         targetValue = if (selected) PureBlack else TextSecondary,
         label = "chipFg"
     )
-    val border = if (selected) {
-        BorderStroke(0.75.dp, TextPrimary)
-    } else {
-        BorderStroke(0.75.dp, GlassBorderSubtle)
-    }
 
     Surface(
         modifier = modifier.clip(CircleShape),
         shape = CircleShape,
         color = bg,
-        border = border,
+        border = if (selected) null else BorderStroke(0.5.dp, GlassBorderSubtle),
         onClick = onClick
     ) {
         Text(
             text = text,
             color = fg,
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
     }
 }
@@ -137,14 +115,14 @@ fun GlassIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
+    size: Dp = 38.dp,
     tint: Color = TextPrimary
 ) {
     Surface(
         modifier = modifier.size(size),
         shape = CircleShape,
         color = Color.White.copy(alpha = 0.06f),
-        border = BorderStroke(0.75.dp, GlassBorderStrong.copy(alpha = 0.18f)),
+        border = BorderStroke(0.5.dp, GlassBorderStrong.copy(alpha = 0.14f)),
         onClick = onClick
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -152,7 +130,7 @@ fun GlassIconButton(
                 painter = painterResource(id = iconRes),
                 contentDescription = contentDescription,
                 tint = tint,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
     }
@@ -175,17 +153,17 @@ fun SegmentedProfileTabs(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             TabSegment(
-                label = "Personal (Main)",
-                iconRes = R.drawable.ic_user,
-                selected = selectedTab == ProfileTab.PERSONAL,
-                onClick = { onTabSelected(ProfileTab.PERSONAL) },
-                modifier = Modifier.weight(1f)
-            )
-            TabSegment(
-                label = if (workCount > 0) "Work Space ($workCount)" else "Work Space",
+                label = if (workCount > 0) "Work ($workCount)" else "Work Space",
                 iconRes = R.drawable.ic_briefcase,
                 selected = selectedTab == ProfileTab.WORK,
                 onClick = { onTabSelected(ProfileTab.WORK) },
+                modifier = Modifier.weight(1f)
+            )
+            TabSegment(
+                label = "Add Apps",
+                iconRes = R.drawable.ic_plus,
+                selected = selectedTab == ProfileTab.PERSONAL,
+                onClick = { onTabSelected(ProfileTab.PERSONAL) },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -201,16 +179,12 @@ private fun TabSegment(
     modifier: Modifier = Modifier
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+        targetValue = if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent,
         label = "tabBg"
     )
     val contentColor by animateColorAsState(
         targetValue = if (selected) TextPrimary else TextSecondary,
         label = "tabFg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent,
-        label = "tabBorder"
     )
 
     Row(
@@ -218,7 +192,6 @@ private fun TabSegment(
             .height(40.dp)
             .clip(CircleShape)
             .background(bg)
-            .border(0.75.dp, borderColor, CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -255,7 +228,7 @@ fun MicroTag(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(containerColor)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = 7.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -268,12 +241,11 @@ fun MicroTag(
 
 @Composable
 fun AmbientBlackBackdrop(content: @Composable BoxScope.() -> Unit) {
-    val ambientGlow = remember {
+    val subtleTop = remember {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.0f to Color.White.copy(alpha = 0.055f),
-                0.28f to Color.White.copy(alpha = 0.015f),
-                0.55f to PureBlack,
+                0.0f to Color.White.copy(alpha = 0.035f),
+                0.24f to PureBlack,
                 1.0f to PureBlack
             )
         )
@@ -281,7 +253,7 @@ fun AmbientBlackBackdrop(content: @Composable BoxScope.() -> Unit) {
     Box(
         modifier = Modifier
             .background(PureBlack)
-            .background(ambientGlow),
+            .background(subtleTop),
         content = content
     )
 }

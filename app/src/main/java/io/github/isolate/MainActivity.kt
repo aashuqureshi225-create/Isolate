@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.notifyMessage("Work Space created. Finalizing isolation policies…")
+            viewModel.notifyMessage("Work Space created. Finalizing privacy settings…")
         } else {
             viewModel.notifyMessage("Work Space setup cancelled.")
         }
@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
         viewModel.repository.attachActivity(this)
 
         if (intent?.getBooleanExtra(MyDeviceAdminReceiver.EXTRA_FROM_PROVISIONING, false) == true) {
-            viewModel.notifyMessage("Work Space active with strict isolation enabled.")
+            viewModel.notifyMessage("Work Space active and isolated.")
         }
 
         setContent {
@@ -88,10 +88,6 @@ class MainActivity : ComponentActivity() {
                     onTabSelected = viewModel::selectTab,
                     onSearchChanged = viewModel::updateSearchQuery,
                     onFilterSelected = viewModel::selectFilter,
-                    onToggleShowNonLaunchable = viewModel::toggleShowNonLaunchable,
-                    onOpenAddAppsSheet = viewModel::setAddAppsSheetVisible,
-                    onTogglePackageSelection = viewModel::togglePackageSelection,
-                    onCloneSelectedApps = viewModel::cloneSelectedApps,
                     onPickApkFile = ::launchApkPicker,
                     onPickFilesToCopy = ::launchFilePicker,
                     onOpenIsolationSheet = viewModel::setIsolationSheetVisible,
@@ -105,7 +101,8 @@ class MainActivity : ComponentActivity() {
                     onRequestRemoveApp = viewModel::requestRemoveApp,
                     onConfirmRemoveApp = viewModel::confirmRemovePendingApp,
                     onOpenOtherProfile = viewModel::openOtherProfile,
-                    onTryResume = viewModel::tryResumePausedProfile
+                    onTryResume = viewModel::tryResumePausedProfile,
+                    onNotify = viewModel::notifyMessage
                 )
             }
         }
@@ -114,8 +111,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.repository.attachActivity(this)
-        // Throttle automatic refresh so the invisible WorkProfileBridgeActivity trampoline
-        // returning immediately does not trigger a pause/resume reconnect loop.
         val now = SystemClock.elapsedRealtime()
         if (now - lastAutoRefreshMs > RESUME_REFRESH_DEBOUNCE_MS) {
             lastAutoRefreshMs = now
@@ -141,7 +136,7 @@ class MainActivity : ComponentActivity() {
         try {
             provisioningLauncher.launch(viewModel.buildProvisioningIntent())
         } catch (e: ActivityNotFoundException) {
-            viewModel.notifyMessage("System managed-profile provisioner is unavailable on this ROM.")
+            viewModel.notifyMessage("System Work Profile setup is unavailable on this ROM.")
         } catch (e: SecurityException) {
             viewModel.notifyMessage("Provisioning blocked by device policy.")
         }
@@ -151,7 +146,7 @@ class MainActivity : ComponentActivity() {
         try {
             apkPickerLauncher.launch(arrayOf("application/vnd.android.package-archive"))
         } catch (e: ActivityNotFoundException) {
-            viewModel.notifyMessage("No file picker available to select an APK file.")
+            viewModel.notifyMessage("No file picker available to select an APK.")
         }
     }
 
