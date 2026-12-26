@@ -43,12 +43,14 @@ jobs:
 
       - name: Run unit tests and build debug APK
         env:
-          CI_VERSION_CODE: ${{ 10 + github.run_number }}
           ISOLATE_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           ISOLATE_KEYSTORE_PASSWORD: ${{ secrets.ISOLATE_KEYSTORE_PASSWORD }}
           ISOLATE_KEY_ALIAS: ${{ secrets.ISOLATE_KEY_ALIAS }}
           ISOLATE_KEY_PASSWORD: ${{ secrets.ISOLATE_KEY_PASSWORD }}
-        run: gradle testDebugUnitTest assembleDebug --no-daemon
+        run: |
+          export CI_VERSION_CODE=$((10 + GITHUB_RUN_NUMBER))
+          echo "Building with CI_VERSION_CODE=$CI_VERSION_CODE"
+          gradle testDebugUnitTest assembleDebug --no-daemon
 
       - name: Verify APK permissions and persistent signature
         run: |
