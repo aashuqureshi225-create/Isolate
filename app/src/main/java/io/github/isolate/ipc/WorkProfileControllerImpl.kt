@@ -33,6 +33,12 @@ class WorkProfileControllerImpl(
         return policyManager.readIsolationPolicy().toBundle()
     }
 
+    private fun formatFailure(result: Result<*>): String {
+        val err = result.exceptionOrNull() ?: return ""
+        return err.message?.takeIf { it.isNotBlank() }
+            ?: "${err.javaClass.simpleName}: (no message)"
+    }
+
     override fun updateIsolationPolicy(policyKey: String?, value: Boolean): String {
         val result = when (policyKey) {
             KEY_CONTACTS_SEARCH -> policyManager.setCrossProfileContactsSearchDisabled(value)
@@ -42,15 +48,17 @@ class WorkProfileControllerImpl(
             KEY_COPY_PASTE -> policyManager.setCrossProfileCopyPasteBlocked(value)
             else -> Result.failure(IllegalArgumentException("Unknown policy: $policyKey"))
         }
-        return result.exceptionOrNull()?.message.orEmpty()
+        return formatFailure(result)
     }
 
     override fun cloneOrEnableApp(packageName: String?, isSystemHint: Boolean): String {
         val pkg = packageName?.takeIf { it.isNotBlank() } ?: return "Invalid package name"
-        val result = runBlocking {
-            policyManager.cloneOrEnableApp(pkg, isSystemHint)
-        }
-        return result.exceptionOrNull()?.message.orEmpty()
+        val result = runCatching {
+            runBlocking {
+                policyManager.cloneOrEnableApp(pkg, isSystemHint)
+            }
+        }.getOrElse { t -> Result.failure(t) }
+        return formatFailure(result)
     }
 
     override fun installFromDescriptors(
@@ -59,18 +67,28 @@ class WorkProfileControllerImpl(
     ): String {
         val pkg = packageName?.takeIf { it.isNotBlank() } ?: return "Invalid package name"
         val descriptors = apkDescriptors?.toList().orEmpty()
-        val result = runBlocking {
-            policyManager.cloneOrEnableApp(pkg, isSystemHint = false, apkDescriptors = descriptors)
+        val result = runCatching {
+            runBlocking {
+                policyManager.cloneOrEnableApp(pkg, isSystemHint = false, apkDescriptors = descriptors)
+            }
+        }.getOrElse { t ->
+            descriptors.forEach { runCatching { it.close() } }
+            Result.failure(t)
         }
-        return result.exceptionOrNull()?.message.orEmpty()
+        return formatFailure(result)
     }
 
     override fun installApkStream(apkDescriptor: ParcelFileDescriptor?): String {
         val fd = apkDescriptor ?: return "No APK file supplied"
-        val result = runBlocking {
-            policyManager.installApkFromDescriptor(fd)
+        val result = runCatching {
+            runBlocking {
+                policyManager.installApkFromDescriptor(fd)
+            }
+        }.getOrElse { t ->
+            runCatching { fd.close() }
+            Result.failure(t)
         }
-        return result.exceptionOrNull()?.message.orEmpty()
+        return formatFailure(result)
     }
 
     override fun copyFileToWork(
@@ -79,28 +97,35 @@ class WorkProfileControllerImpl(
         fileDescriptor: ParcelFileDescriptor?
     ): String {
         val fd = fileDescriptor ?: return "No file descriptor supplied"
-        val result = policyManager.copyFileToWork(displayName, mimeType, fd)
-        return result.exceptionOrNull()?.message.orEmpty()
+        val result = runCatching {
+            policyManager.copyFileToWork(displayName, mimeType, fd)
+        }.getOrElse { t ->
+            runCatching { fd.close() }
+            Result.failure(t)
+        }
+        return formatFailure(result)
     }
 
     override fun setAppFrozen(packageName: String?, frozen: Boolean): String {
         val pkg = packageName?.takeIf { it.isNotBlank() } ?: return "Invalid package name"
         val result = policyManager.setAppFrozen(pkg, frozen)
-        return result.exceptionOrNull()?.message.orEmpty()
+        return formatFailure(result)
     }
 
     override fun removeWorkApp(packageName: String?, isSystemApp: Boolean): String {
         val pkg = packageName?.takeIf { it.isNotBlank() } ?: return "Invalid package name"
-        val result = runBlocking {
-            policyManager.removeWorkApp(pkg, isSystemApp)
-        }
-        return result.exceptionOrNull()?.message.orEmpty()
+        val result = runCatching {
+            runBlocking {
+                policyManager.removeWorkApp(pkg, isSystemApp)
+            }
+        }.getOrElse { t -> Result.failure(t) }
+        return formatFailure(result)
     }
 
     override fun launchWorkApp(packageName: String?): String {
         val pkg = packageName?.takeIf { it.isNotBlank() } ?: return "Invalid package name"
         val result = policyManager.launchAppInCurrentProfile(pkg)
-        return result.exceptionOrNull()?.message.orEmpty()
+        return formatFailure(result)
     }
 
     override fun freezeAllWorkApps(frozen: Boolean): String {
@@ -122,7 +147,12 @@ class WorkProfileControllerImpl(
 
     override fun wipeWorkProfile(): String {
         val result = policyManager.destroyWorkProfile()
-        return result.exceptionOrNull()?.message.orEmpty()
+        return formatFailure(result)
+    }
+
+    override fun takePendingInstallConfirmation(): android.app.PendingIntent? {
+        if (!policyManager.isProfileOwner) return null
+        return io.github.isolate.installer.ApkSessionInstaller.takePendingConfirmationPendingIntent()
     }
 
     companion object {

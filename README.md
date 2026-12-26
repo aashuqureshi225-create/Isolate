@@ -105,6 +105,7 @@ Isolate/
 | Permission | Reason |
 | --- | --- |
 | `QUERY_ALL_PACKAGES` | Required on Android 11+ (API 30+) to list installed, system, and frozen/hidden apps for cloning and management. |
+| `REQUEST_INSTALL_PACKAGES` | Required on Android 8–17 (including Samsung One UI) when unaffiliated Work Profiles need user confirmation for `PackageInstaller` APK sessions. |
 | `io.github.isolate.permission.WORK_BRIDGE` | Custom `signature`-level permission protecting the private one-way IPC trampoline. |
 
 **Explicitly omitted:** `INTERNET`, `ACCESS_NETWORK_STATE`, `READ_CONTACTS`, `READ_MEDIA_*`, `READ_EXTERNAL_STORAGE`, `READ_PHONE_STATE`, `CAMERA`, `RECORD_AUDIO`, `ACCESS_*_LOCATION`, `RECEIVE_BOOT_COMPLETED`.

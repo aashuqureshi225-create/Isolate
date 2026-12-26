@@ -20,6 +20,12 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!--
+        Required on Android 8+ (including Samsung One UI / Android 17) when an unaffiliated
+        Work Profile requires user confirmation in PackageInstaller sessions.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <uses-feature
         android:name="android.software.managed_users"
         android:required="false" />

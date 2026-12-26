@@ -58,6 +58,7 @@ fun IsolationSheet(
     onTogglePolicy: (key: String, value: Boolean) -> Unit,
     onRequestDeleteProfile: () -> Unit,
     onRepairBridge: () -> Unit,
+    onOpenUnknownSources: () -> Unit,
     onCopyDiagnostic: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -198,6 +199,19 @@ fun IsolationSheet(
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
+                    if (isWorkOwner) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onOpenUnknownSources,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            border = BorderStroke(0.5.dp, GlassBorderStrong),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Text(text = "Allow Unknown APK Installs", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
 

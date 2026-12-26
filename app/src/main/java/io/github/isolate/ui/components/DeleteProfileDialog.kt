@@ -159,3 +159,74 @@ fun RemoveWorkAppDialog(
         }
     )
 }
+
+@Composable
+fun InstallErrorDialog(
+    title: String,
+    message: String,
+    offerOpenWork: Boolean,
+    onCopy: () -> Unit,
+    onOpenWork: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurface,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (offerOpenWork) {
+                        onDismiss()
+                        onOpenWork()
+                    } else {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(message))
+                        onCopy()
+                        onDismiss()
+                    }
+                },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TextPrimary,
+                    contentColor = PureBlack
+                )
+            ) {
+                Text(
+                    text = if (offerOpenWork) "Open Work" else "Copy Error",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    if (offerOpenWork) {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(message))
+                        onCopy()
+                    }
+                    onDismiss()
+                }
+            ) {
+                Text(
+                    text = if (offerOpenWork) "Copy & Close" else "Close",
+                    color = TextSecondary
+                )
+            }
+        }
+    )
+}

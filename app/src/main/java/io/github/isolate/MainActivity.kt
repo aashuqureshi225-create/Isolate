@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity() {
                     onConfirmRemoveApp = viewModel::confirmRemovePendingApp,
                     onOpenOtherProfile = viewModel::openOtherProfile,
                     onRepairBridge = viewModel::repairWorkBridge,
+                    onOpenUnknownSources = viewModel::openUnknownAppSources,
+                    onDismissInstallError = viewModel::dismissInstallError,
                     onTryResume = viewModel::tryResumePausedProfile,
                     onNotify = viewModel::notifyMessage
                 )
@@ -112,6 +114,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.repository.attachActivity(this)
+        viewModel.consumePendingWorkConfirmation(this)
         val now = SystemClock.elapsedRealtime()
         if (now - lastAutoRefreshMs > RESUME_REFRESH_DEBOUNCE_MS) {
             lastAutoRefreshMs = now

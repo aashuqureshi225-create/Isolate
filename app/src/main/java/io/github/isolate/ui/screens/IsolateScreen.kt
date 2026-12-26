@@ -86,6 +86,8 @@ fun IsolateScreen(
     onConfirmRemoveApp: () -> Unit,
     onOpenOtherProfile: () -> Unit,
     onRepairBridge: () -> Unit,
+    onOpenUnknownSources: () -> Unit,
+    onDismissInstallError: () -> Unit,
     onTryResume: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -404,6 +406,7 @@ fun IsolateScreen(
             onTogglePolicy = onTogglePolicy,
             onRequestDeleteProfile = { onRequestDeleteDialog(true) },
             onRepairBridge = onRepairBridge,
+            onOpenUnknownSources = onOpenUnknownSources,
             onCopyDiagnostic = { onNotify("Connection details copied") },
             onDismiss = { onOpenIsolationSheet(false) }
         )
@@ -422,6 +425,18 @@ fun IsolateScreen(
             app = pendingRemove,
             onConfirm = onConfirmRemoveApp,
             onDismiss = { onRequestRemoveApp(null) }
+        )
+    }
+
+    val errorMessage = uiState.installErrorMessage
+    if (errorMessage != null) {
+        io.github.isolate.ui.components.InstallErrorDialog(
+            title = uiState.installErrorTitle ?: "Could not add app",
+            message = errorMessage,
+            offerOpenWork = uiState.installErrorOfferOpenWork,
+            onCopy = { onNotify("Error details copied") },
+            onOpenWork = onOpenOtherProfile,
+            onDismiss = onDismissInstallError
         )
     }
 }

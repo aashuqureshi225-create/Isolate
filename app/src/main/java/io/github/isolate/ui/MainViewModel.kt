@@ -36,7 +36,10 @@ data class MainUiState(
     val isBulkBusy: Boolean = false,
     val showIsolationSheet: Boolean = false,
     val showDeleteDialog: Boolean = false,
-    val pendingRemoveApp: AppEntry? = null
+    val pendingRemoveApp: AppEntry? = null,
+    val installErrorTitle: String? = null,
+    val installErrorMessage: String? = null,
+    val installErrorOfferOpenWork: Boolean = false
 ) {
     val visibleAddApps: List<AppEntry>
         get() {
@@ -129,6 +132,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(selectedFilter = filter) }
     }
 
+    private fun reportInstallFailure(title: String, err: Throwable) {
+        val raw = err.message?.takeIf { it.isNotBlank() }
+            ?: "${err.javaClass.simpleName}: (no message)"
+        val pendingPrefix = io.github.isolate.installer.ApkSessionInstaller.PENDING_USER_ACTION_PREFIX
+        val needsWork = raw.startsWith(pendingPrefix)
+        val cleanMsg = if (needsWork) raw.removePrefix(pendingPrefix) else raw
+        _uiState.update {
+            it.copy(
+                installErrorTitle = if (needsWork) "Confirm in Work Space" else title,
+                installErrorMessage = cleanMsg,
+                installErrorOfferOpenWork = needsWork || cleanMsg.contains("canInstall=false")
+            )
+        }
+    }
+
+    fun dismissInstallError() {
+        _uiState.update {
+            it.copy(
+                installErrorTitle = null,
+                installErrorMessage = null,
+                installErrorOfferOpenWork = false
+            )
+        }
+    }
+
     fun installApkFromUri(uri: Uri) {
         val state = _uiState.value.status.state
         if (state != ProfileState.ACTIVE) {
@@ -140,7 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             emitMessage("Installing APK into Work Space…")
             repository.installApkUri(uri).fold(
                 onSuccess = { msg -> emitMessage(msg) },
-                onFailure = { err -> emitMessage(err.message ?: "APK installation failed") }
+                onFailure = { err -> reportInstallFailure("APK Install Failed", err) }
             )
             _uiState.update { it.copy(isBulkBusy = false) }
             refresh()
@@ -181,6 +209,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cloneOrUnfreezeApp(app: AppEntry) {
+        if (_uiState.value.busyPackage != null) return
         val state = _uiState.value.status.state
         if (state != ProfileState.ACTIVE) {
             emitMessage(
@@ -191,6 +220,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _uiState.update { it.copy(busyPackage = app.packageName) }
+            emitMessage(
+                if (app.isInstalledInWork && app.isFrozen) "Resuming ${app.label}…"
+                else "Adding ${app.label} to Work Space…"
+            )
             val result = if (app.isInstalledInWork && app.isFrozen) {
                 repository.setAppFrozen(app.packageName, false)
                     .map { "Resumed ${app.label}" }
@@ -199,7 +232,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             result.fold(
                 onSuccess = { msg -> emitMessage(msg) },
-                onFailure = { err -> emitMessage(err.message ?: "Could not add ${app.label}") }
+                onFailure = { err -> reportInstallFailure("Could not add ${app.label}", err) }
             )
             _uiState.update { it.copy(busyPackage = null) }
             refresh()
@@ -283,6 +316,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 emitMessage(err.message ?: "Could not repair bridge")
             }
         )
+    }
+
+    fun openUnknownAppSources() {
+        repository.openUnknownAppSourcesSettings().onFailure { err ->
+            emitMessage(err.message ?: "Could not open install permission settings")
+        }
+    }
+
+    fun consumePendingWorkConfirmation(activity: android.app.Activity) {
+        if (!repository.policyManager.isProfileOwner) return
+        val pending = io.github.isolate.installer.ApkSessionInstaller.takePendingConfirmationIntent() ?: return
+        runCatching { activity.startActivity(pending) }.onFailure { err ->
+            reportInstallFailure("Confirmation Blocked", err)
+        }
     }
 
     fun tryResumePausedProfile() {

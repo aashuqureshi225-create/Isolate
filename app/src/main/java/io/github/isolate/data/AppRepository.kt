@@ -77,6 +77,7 @@ class AppRepository(private val appContext: Context) {
     suspend fun loadSnapshot(): DashboardSnapshot = withContext(Dispatchers.IO) {
         if (policyManager.isProfileOwner) {
             val setupDiag = policyManager.ensureInternalBridgeConfigured(force = false)
+            val installDiag = buildOwnerInstallSummary()
             val workApps = policyManager.listLocalApps(includeHiddenAndDisabled = true)
             val availableSystemApps = policyManager.listAvailableSystemApps()
             val frozenCount = workApps.count { it.isFrozen && !it.isSelf }
@@ -86,7 +87,7 @@ class AppRepository(private val appContext: Context) {
                 status = baseStatus.copy(
                     totalWorkApps = launchableWorkCount,
                     frozenWorkApps = frozenCount,
-                    bridgeDiagnostic = "Direct Profile Owner · $setupDiag · v=${io.github.isolate.BuildConfig.VERSION_NAME}(${io.github.isolate.BuildConfig.VERSION_CODE}) sdk=${Build.VERSION.SDK_INT}",
+                    bridgeDiagnostic = "Direct Profile Owner · $setupDiag · $installDiag · v=${io.github.isolate.BuildConfig.VERSION_NAME}(${io.github.isolate.BuildConfig.VERSION_CODE}) sdk=${Build.VERSION.SDK_INT}",
                     isolationPolicy = policyManager.readIsolationPolicy()
                 ),
                 personalApps = emptyList(),
@@ -160,23 +161,85 @@ class AppRepository(private val appContext: Context) {
         )
     }
 
+    private fun buildOwnerInstallSummary(): String {
+        val canInstall = runCatching { appContext.packageManager.canRequestPackageInstalls() }.getOrNull()
+        val um = appContext.getSystemService(UserManager::class.java)
+        val restrictions = runCatching { um?.userRestrictions }.getOrNull()
+        val noUnknown = restrictions?.getBoolean(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES, false)
+        val noUnknownG = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            restrictions?.getBoolean(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY, false)
+        } else {
+            null
+        }
+        val noApps = restrictions?.getBoolean(UserManager.DISALLOW_INSTALL_APPS, false)
+        return "canInstall=$canInstall noUnknown=$noUnknown noUnknownG=$noUnknownG noApps=$noApps"
+    }
+
+    private fun formatError(t: Throwable, stage: String, extra: String = ""): String {
+        val msg = t.message?.takeIf { it.isNotBlank() } ?: "(no message)"
+        val suffix = if (extra.isNotBlank()) " [$extra]" else ""
+        return "stage=$stage ${t.javaClass.simpleName}: $msg$suffix"
+    }
+
+    private fun launchPendingInstallConfirmation(
+        remote: io.github.isolate.ipc.IWorkProfileController,
+        appLabel: String
+    ): Result<String> {
+        val pi = runCatching { remote.takePendingInstallConfirmation() }.getOrNull()
+            ?: return Result.failure(
+                IllegalStateException(
+                    "${io.github.isolate.installer.ApkSessionInstaller.PENDING_USER_ACTION_PREFIX}Android asked to confirm installing $appLabel inside Work Space. Tap \"Open Work\" to complete."
+                )
+            )
+        val activity = bridgeClient.getActiveActivity()
+        val launched = runCatching {
+            val optionsBundle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                android.app.ActivityOptions.makeBasic().apply {
+                    setPendingIntentBackgroundActivityStartMode(
+                        android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                }.toBundle()
+            } else {
+                null
+            }
+            if (activity != null) {
+                pi.send(activity, 0, null, null, null, null, optionsBundle)
+            } else {
+                pi.send(appContext, 0, null, null, null, null, optionsBundle)
+            }
+        }
+        return if (launched.isSuccess) {
+            Result.success("Confirm $appLabel installation in the popup")
+        } else {
+            val err = launched.exceptionOrNull()
+            Result.failure(
+                IllegalStateException(
+                    "${io.github.isolate.installer.ApkSessionInstaller.PENDING_USER_ACTION_PREFIX}Tap \"Open Work\" to confirm $appLabel (${err?.javaClass?.simpleName}: ${err?.message ?: "(no message)"})"
+                )
+            )
+        }
+    }
+
     suspend fun cloneAppToWork(app: AppEntry): Result<String> = withContext(Dispatchers.IO) {
         if (policyManager.isProfileOwner) {
-            return@withContext policyManager.cloneOrEnableApp(
+            val res = policyManager.cloneOrEnableApp(
                 packageName = app.packageName,
                 isSystemHint = app.isSystemApp
             )
+            return@withContext res.recoverCatching { err ->
+                throw IllegalStateException(formatError(err, "owner_clone", "pkg=${app.packageName}"))
+            }
         }
 
-        val remote = bridgeClient.getOrConnect()
+        var remote = bridgeClient.getOrConnect()
             ?: return@withContext Result.failure(
-                IllegalStateException(bridgeUnavailableMessage())
+                IllegalStateException("stage=bridge_connect ${bridgeUnavailableMessage()}")
             )
 
         // If already frozen inside Work Space, just unfreeze it immediately.
         if (app.isInstalledInWork && app.isFrozen) {
             val err = runCatching { remote.setAppFrozen(app.packageName, false) }
-                .getOrElse { return@withContext Result.failure(it) }
+                .getOrElse { t -> return@withContext Result.failure(IllegalStateException(formatError(t, "unfreeze", "pkg=${app.packageName}"))) }
             return@withContext if (err.isEmpty()) {
                 Result.success("Resumed ${app.label} in Work Space")
             } else {
@@ -187,51 +250,87 @@ class AppRepository(private val appContext: Context) {
         // For user apps (like Mandi ERP), stream base + split APKs straight into PackageInstaller
         // because personally-owned Work Profiles are unaffiliated (installExistingPackage fails on API 28+).
         if (!app.isSystemApp) {
-            val fds = openApkDescriptors(app.packageName)
-            if (fds.isNotEmpty()) {
-                val streamError = runCatching {
+            val paths = listApkPaths(app.packageName)
+            if (paths.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalStateException("stage=open_apk No readable APK paths found for ${app.label} (${app.packageName})")
+                )
+            }
+
+            var lastBinderError: String? = null
+            for (attempt in 0..1) {
+                val fds = openDescriptorsFromPaths(paths)
+                if (fds.isEmpty()) {
+                    return@withContext Result.failure(
+                        IllegalStateException("stage=open_fd Could not open APK files for ${app.label} (${app.packageName}, paths=${paths.size})")
+                    )
+                }
+                val streamResult = runCatching {
                     remote.installFromDescriptors(app.packageName, fds.toTypedArray())
-                }.getOrElse { t ->
-                    fds.forEach { runCatching { it.close() } }
-                    return@withContext Result.failure(t)
                 }
                 fds.forEach { runCatching { it.close() } }
-                if (streamError.isEmpty()) {
-                    return@withContext Result.success("Added ${app.label} to Work Space")
+
+                if (streamResult.isSuccess) {
+                    val streamError = streamResult.getOrNull().orEmpty()
+                    if (streamError.isEmpty()) {
+                        return@withContext Result.success("Added ${app.label} to Work Space")
+                    }
+                    if (streamError.startsWith(io.github.isolate.installer.ApkSessionInstaller.PENDING_USER_ACTION_PREFIX)) {
+                        return@withContext launchPendingInstallConfirmation(remote, app.label)
+                    }
+                    // Secondary fallback only if device reports affiliated Work Profile.
+                    val fallbackErr = runCatching {
+                        remote.cloneOrEnableApp(app.packageName, false)
+                    }.getOrDefault(streamError)
+                    return@withContext if (fallbackErr.isEmpty()) {
+                        Result.success("Added ${app.label} to Work Space")
+                    } else {
+                        Result.failure(IllegalStateException(streamError))
+                    }
                 }
-                // Try remote cloneOrEnableApp as secondary fallback (e.g., affiliated devices).
-                val fallbackErr = runCatching {
-                    remote.cloneOrEnableApp(app.packageName, false)
-                }.getOrDefault(streamError)
-                return@withContext if (fallbackErr.isEmpty()) {
-                    Result.success("Added ${app.label} to Work Space")
-                } else {
-                    Result.failure(IllegalStateException(streamError))
+
+                val t = streamResult.exceptionOrNull()!!
+                lastBinderError = formatError(
+                    t,
+                    stage = "binder_stream_try${attempt + 1}",
+                    extra = "pkg=${app.packageName} fds=${fds.size} paths=${paths.size} sdk=${Build.VERSION.SDK_INT}"
+                )
+                if (attempt == 0 && t is android.os.DeadObjectException) {
+                    remote = bridgeClient.forceReconnect() ?: break
+                    continue
                 }
+                break
             }
+            return@withContext Result.failure(IllegalStateException(lastBinderError ?: "Unknown Binder failure"))
         }
 
         // System apps (Play Store, Chrome, Camera, etc.) use enableSystemApp() first.
         val error = runCatching {
             remote.cloneOrEnableApp(app.packageName, app.isSystemApp)
-        }.getOrElse { return@withContext Result.failure(it) }
+        }.getOrElse { t ->
+            return@withContext Result.failure(IllegalStateException(formatError(t, "enable_system", "pkg=${app.packageName}")))
+        }
 
         if (error.isEmpty()) {
             return@withContext Result.success("Added ${app.label} to Work Space")
         }
 
         // Fallback APK stream if enableSystemApp failed (e.g. Play Store-updated system app).
-        val fds = openApkDescriptors(app.packageName)
+        val paths = listApkPaths(app.packageName)
+        val fds = openDescriptorsFromPaths(paths)
         if (fds.isNotEmpty()) {
-            val streamError = runCatching {
+            val streamResult = runCatching {
                 remote.installFromDescriptors(app.packageName, fds.toTypedArray())
-            }.getOrElse { t ->
-                fds.forEach { runCatching { it.close() } }
-                return@withContext Result.failure(t)
             }
             fds.forEach { runCatching { it.close() } }
+            val streamError = streamResult.getOrElse { t ->
+                return@withContext Result.failure(IllegalStateException(formatError(t, "system_stream", "pkg=${app.packageName} after=$error")))
+            }
             if (streamError.isEmpty()) {
                 return@withContext Result.success("Added ${app.label} to Work Space")
+            }
+            if (streamError.startsWith(io.github.isolate.installer.ApkSessionInstaller.PENDING_USER_ACTION_PREFIX)) {
+                return@withContext launchPendingInstallConfirmation(remote, app.label)
             }
             return@withContext Result.failure(IllegalStateException("$streamError (after: $error)"))
         }
@@ -261,7 +360,7 @@ class AppRepository(private val appContext: Context) {
         val pfd = runCatching {
             appContext.contentResolver.openFileDescriptor(uri, "r")
         }.getOrNull() ?: return@withContext Result.failure(
-            IllegalStateException("Could not open selected APK file.")
+            IllegalStateException("stage=open_uri Could not open selected APK file.")
         )
 
         if (policyManager.isProfileOwner) {
@@ -272,21 +371,32 @@ class AppRepository(private val appContext: Context) {
             ?: run {
                 runCatching { pfd.close() }
                 return@withContext Result.failure(
-                    IllegalStateException(bridgeUnavailableMessage())
+                    IllegalStateException("stage=bridge_connect ${bridgeUnavailableMessage()}")
                 )
             }
 
-        val error = runCatching {
+        val streamResult = runCatching {
             remote.installApkStream(pfd)
-        }.getOrElse { t ->
-            runCatching { pfd.close() }
-            return@withContext Result.failure(t)
         }
         runCatching { pfd.close() }
-        if (error.isEmpty()) {
-            Result.success("Installed APK into Work Space")
-        } else {
-            Result.failure(IllegalStateException(error))
+        val error = streamResult.getOrElse { t ->
+            return@withContext Result.failure(IllegalStateException(formatError(t, "binder_apk_uri")))
+        }
+        when {
+            error.isEmpty() -> Result.success("Installed APK into Work Space")
+            error.startsWith(io.github.isolate.installer.ApkSessionInstaller.PENDING_USER_ACTION_PREFIX) ->
+                launchPendingInstallConfirmation(remote, "APK")
+            else -> Result.failure(IllegalStateException(error))
+        }
+    }
+
+    fun openUnknownAppSourcesSettings(): Result<Unit> {
+        return runCatching {
+            val intent = Intent(
+                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${appContext.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(intent)
         }
     }
 
@@ -356,7 +466,7 @@ class AppRepository(private val appContext: Context) {
         }.getOrNull() ?: uri.lastPathSegment
     }
 
-    private fun openApkDescriptors(packageName: String): List<ParcelFileDescriptor> {
+    private fun listApkPaths(packageName: String): List<String> {
         val info = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 appContext.packageManager.getApplicationInfo(
@@ -369,11 +479,13 @@ class AppRepository(private val appContext: Context) {
             }
         }.getOrNull() ?: return emptyList()
 
-        val paths = buildList {
+        return buildList {
             info.sourceDir?.let(::add)
             info.splitSourceDirs?.forEach(::add)
         }
+    }
 
+    private fun openDescriptorsFromPaths(paths: List<String>): List<ParcelFileDescriptor> {
         return paths.mapNotNull { path ->
             runCatching {
                 ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)

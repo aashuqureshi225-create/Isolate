@@ -1,5 +1,6 @@
 package io.github.isolate.ipc;
 
+import android.app.PendingIntent;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import io.github.isolate.data.AppEntry;
@@ -24,4 +25,5 @@ interface IWorkProfileController {
     String launchWorkApp(String packageName);
     String freezeAllWorkApps(boolean frozen);
     String wipeWorkProfile();
+    PendingIntent takePendingInstallConfirmation();
 }

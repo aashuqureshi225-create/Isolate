@@ -57,6 +57,15 @@ class WorkProfileBridgeClient(private val appContext: Context) {
         return controller?.asBinder()?.isBinderAlive == true
     }
 
+    fun getActiveActivity(): Activity? {
+        return activityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+    }
+
+    suspend fun forceReconnect(): IWorkProfileController? {
+        clear()
+        return getOrConnect()
+    }
+
     suspend fun getOrConnect(): IWorkProfileController? = mutex.withLock {
         val current = controller
         if (current != null && current.asBinder().isBinderAlive) {
