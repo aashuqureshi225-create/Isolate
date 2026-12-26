@@ -8,12 +8,27 @@ android {
     namespace = "io.github.isolate"
     compileSdk = 35
 
+    val ciKeystorePath = System.getenv("ISOLATE_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val ciKeystoreFile = ciKeystorePath?.let { file(it) }?.takeIf { it.exists() }
+    val ciVersionCode = System.getenv("CI_VERSION_CODE")?.toIntOrNull()
+
+    signingConfigs {
+        if (ciKeystoreFile != null) {
+            create("persistentCi") {
+                storeFile = ciKeystoreFile
+                storePassword = System.getenv("ISOLATE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ISOLATE_KEY_ALIAS")
+                keyPassword = System.getenv("ISOLATE_KEY_PASSWORD")
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "io.github.isolate"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0.0"
+        versionCode = ciVersionCode ?: 5
+        versionName = "2.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -25,6 +40,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (ciKeystoreFile != null) {
+                signingConfig = signingConfigs.getByName("persistentCi")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -33,6 +51,9 @@ android {
         debug {
             isMinifyEnabled = false
             applicationIdSuffix = ""
+            if (ciKeystoreFile != null) {
+                signingConfig = signingConfigs.getByName("persistentCi")
+            }
         }
     }
 
